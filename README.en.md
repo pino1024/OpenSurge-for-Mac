@@ -63,6 +63,7 @@ This repository is a personal optimized fork of [YTwsy/OpenSurge-for-Mac](https:
 Changes relative to upstream:
 
 - The menu bar can show this Mac’s total download rate, CPU use, memory use, internal disk use, and CPU temperature, with fixed-width integer meters
+- The host-status row toggles those menu-bar meters (including fan RPM); Settings no longer repeats the same switches
 - Login launch stays in the menu bar and does not open a window
 - The title bar can start or stop bypass routing and clear leftover reboot state; stopping does not confirm, and starting again flushes DNS so the proxy keeps working
 - The tray has a Proxy on/off switch: when off, this Mac and LAN devices browse directly while the gateway stays running
@@ -70,6 +71,8 @@ Changes relative to upstream:
 - Active devices can have a display alias per connected IP
 - The tray can run the fan from a temperature curve, and turning it off returns the fan to the system
 - The host view shows each core’s use and temperature, plus power, GPU, and CPU temperatures
+- The tray traffic chart totals all proxy downloads by minute, hour, day, or month, archived locally (24 hours of minutes, 3 months of hours, 10 years of days/months); download is a live rate, periods are selectable, and switching ranges jumps back to now
+- While the app is running, ⌘⇧A captures a selected screen area
 
 <details>
   <summary><strong>OpenSurge in 10 images</strong></summary>

@@ -2,7 +2,7 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { TrayApp, TrayMenuApp, diagnosticSummary, bypassControl } from './TrayApp'
+import { TrayApp, TrayMenuApp, diagnosticSummary, bypassControl, headerIndicator } from './TrayApp'
 import { resetFanConfig } from './fanConfig'
 import { desktopAction, copyText, isDesktop } from '../desktop'
 import { api, waitForOperation } from '../api'
@@ -130,7 +130,7 @@ it('opens the browser through a native grant action and makes failures retryable
 
 it('opens the existing main window and copies a credential-free diagnostic summary', async () => {
  render(<TrayApp />)
- await screen.findByText('192.0.2.10', { selector: '.tray-subtitle span' })
+ await waitFor(() => expect(document.querySelector('.tray-indicator')?.getAttribute('title')).toBe('192.0.2.10'))
  await userEvent.click(screen.getByRole('button', { name: /Open OpenSurge/ }))
  expect(desktopAction).toHaveBeenCalledWith('show-main', { page: 'dashboard' })
  await userEvent.click(screen.getByRole('button', { name: /Active devices/ }))
@@ -144,7 +144,7 @@ it('opens the existing main window and copies a credential-free diagnostic summa
 
 it('keeps network details out of keyboard navigation until the disclosure opens', async () => {
  render(<TrayApp />)
- await screen.findByText('192.0.2.10', { selector: '.tray-subtitle span' })
+ await waitFor(() => expect(document.querySelector('.tray-indicator')?.getAttribute('title')).toBe('192.0.2.10'))
  const disclosure = screen.getByRole('button', { name: /Network status/ })
  expect(disclosure.getAttribute('aria-expanded')).toBe('false')
  expect(screen.queryByRole('button', { name: /View network settings/i })).toBeNull()
@@ -168,7 +168,7 @@ it('presents recovery before runtime state and clears actionable controls on dis
  expect((screen.getByRole('button', { name: 'Quit Desktop App Only…' }) as HTMLButtonElement).disabled).toBe(false)
  vi.mocked(desktopAction).mockResolvedValue({ status: null, sequence: 2, indicator: 'unreachable', can_quit: false, notebook: true })
  await userEvent.click(screen.getByRole('button', { name: 'Refresh status' }))
- await waitFor(() => expect(screen.queryByText('192.0.2.10')).toBeNull())
+ await waitFor(() => expect(document.querySelector('.tray-indicator')?.getAttribute('title') ?? '').not.toBe('192.0.2.10'))
  expect((screen.getByRole('switch', { name: 'Keep running with lid closed' }) as HTMLInputElement).disabled).toBe(true)
  expect(screen.queryByRole('button', { name: 'Continue recovery' })).toBeNull()
 })
@@ -176,15 +176,27 @@ it('presents recovery before runtime state and clears actionable controls on dis
 it('routes full exit to native confirmation only when the service snapshot permits it', async () => {
  vi.mocked(desktopAction).mockResolvedValue({ ...fixture, service_actions: true })
  render(<TrayApp />)
- await screen.findByText('192.0.2.10', { selector: '.tray-subtitle span' })
+ await waitFor(() => expect(document.querySelector('.tray-indicator')?.getAttribute('title')).toBe('192.0.2.10'))
  await userEvent.click(screen.getByLabelText('More actions'))
  await userEvent.click(screen.getByRole('button', { name: 'Quit OpenSurge…' }))
  expect(desktopAction).toHaveBeenCalledWith('quit', { full: true })
 })
 
+it('keeps host meters outside the chart tabs', async () => {
+ render(<TrayApp />)
+ await waitFor(() => expect(document.querySelector('.tray-indicator')?.getAttribute('title')).toBe('192.0.2.10'))
+ expect(document.querySelector('.tray-host-meters .tray-rates-host')).toBeTruthy()
+ expect(document.querySelector('.tray-cpu .tray-rates-host')).toBeNull()
+ expect(screen.getByRole('switch', { name: 'CPU usage' })).toBeTruthy()
+ await userEvent.click(screen.getByRole('button', { name: 'Traffic' }))
+ expect(screen.getByRole('switch', { name: 'CPU usage' })).toBeTruthy()
+ await userEvent.click(screen.getByRole('button', { name: 'Fan' }))
+ expect(screen.getByRole('switch', { name: 'Fan speed' })).toBeTruthy()
+})
+
 it('toggles menu bar meters from the host status switches', async () => {
  render(<TrayApp />)
- await screen.findByText('192.0.2.10', { selector: '.tray-subtitle span' })
+ await waitFor(() => expect(document.querySelector('.tray-indicator')?.getAttribute('title')).toBe('192.0.2.10'))
  const cpu = screen.getByRole('switch', { name: 'CPU usage' }) as HTMLInputElement
  expect(cpu.checked).toBe(true)
  await userEvent.click(cpu)
@@ -199,7 +211,7 @@ it('acknowledges sleep changes once and shows the heat warning', async () => {
   return { ...fixture, sequence: enabled ? 2 : 1, status: { ...fixture.status!, sleep_prevention: { enabled, active: enabled } } }
  })
  render(<TrayApp />)
- await screen.findByText('192.0.2.10', { selector: '.tray-subtitle span' })
+ await waitFor(() => expect(document.querySelector('.tray-indicator')?.getAttribute('title')).toBe('192.0.2.10'))
  await userEvent.click(screen.getByRole('switch', { name: 'Keep running with lid closed' }))
  await waitFor(() => expect((screen.getByRole('switch', { name: 'Keep running with lid closed' }) as HTMLInputElement).checked).toBe(true))
  expect(vi.mocked(desktopAction).mock.calls.filter(([action]) => action === 'sleep-prevention')).toEqual([['sleep-prevention', { enabled: true }]])
@@ -209,7 +221,7 @@ it('acknowledges sleep changes once and shows the heat warning', async () => {
 it('hides lid-closed running on a desktop Mac', async () => {
  vi.mocked(desktopAction).mockImplementation(async () => ({ ...fixture, notebook: false }))
  render(<TrayApp />)
- await screen.findByText('192.0.2.10', { selector: '.tray-subtitle span' })
+ await waitFor(() => expect(document.querySelector('.tray-indicator')?.getAttribute('title')).toBe('192.0.2.10'))
  expect(screen.queryByRole('switch', { name: 'Keep running with lid closed' })).toBeNull()
  expect(screen.getByRole('switch', { name: 'Fan speed' })).toBeTruthy()
 })
@@ -246,6 +258,18 @@ it('cleans leftover reboot state then starts bypass routing in one title-bar act
  expect(api.setLocalRouting).toHaveBeenCalledWith('rule')
 })
 
+it('shows bypass mode in the header with the LAN IP as a tooltip', async () => {
+ vi.mocked(desktopAction).mockResolvedValue({ ...fixture, indicator: 'running', status: { ...fixture.status!, gateway: 'running' } })
+ render(<TrayApp />)
+ const indicator = await screen.findByText('Selective Gateway', { selector: '.tray-indicator' })
+ expect(indicator).toHaveProperty('title', '192.0.2.10')
+ expect(screen.queryByText('Running', { selector: '.tray-indicator' })).toBeNull()
+ expect(document.querySelector('.tray-subtitle')).toBeNull()
+ expect(headerIndicator('running', 'same_lan', '10.0.0.1')).toEqual({ label: 'Selective Gateway', title: '10.0.0.1' })
+ expect(headerIndicator('stopped', 'same_lan', '10.0.0.1').label).toBe('Stopped')
+ expect(headerIndicator('running', 'same_wifi_dhcp', '10.0.0.1').label).toBe('Running')
+})
+
 it('keeps DHCP takeover off the title-bar bypass control', async () => {
  vi.mocked(desktopAction).mockResolvedValue({ ...fixture, indicator: 'stopped', status: { ...fixture.status!, topology: 'same_wifi_dhcp' } })
  render(<TrayApp />)
@@ -257,7 +281,7 @@ it('keeps DHCP takeover off the title-bar bypass control', async () => {
 it('hides the fan speed and turns the curve off from the chart', async () => {
  const points = [{ c: 60, p: 0 }, { c: 72, p: 26 }, { c: 85, p: 100 }]
  render(<TrayApp />)
- await screen.findByText('192.0.2.10', { selector: '.tray-subtitle span' })
+ await waitFor(() => expect(document.querySelector('.tray-indicator')?.getAttribute('title')).toBe('192.0.2.10'))
  await userEvent.click(screen.getByRole('switch', { name: 'Fan speed' }))
  await waitFor(() => expect(desktopAction).toHaveBeenCalledWith('fan-control', { fan_visible: false, fan_enabled: true, fan_points: points }))
  await userEvent.click(screen.getByRole('button', { name: 'Fan' }))

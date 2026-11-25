@@ -67,9 +67,17 @@ for icon_spec in \
     "$ROOT/apps/desktop/Resources/OpenSurgeAppIcon.png" --out "$ICONSET/${icon_spec#*:}" >/dev/null
 done
 /usr/bin/iconutil -c icns "$ICONSET" -o "$BUNDLE/Contents/Resources/OpenSurgeAppIcon.icns"
-/usr/bin/codesign --force --sign - --timestamp=none "$BUNDLE"
+CODESIGN_IDENTITY="${OPENSURGE_CODESIGN_IDENTITY:-}"
+if [[ -z "$CODESIGN_IDENTITY" ]]; then
+  CODESIGN_IDENTITY="$("$ROOT/scripts/ensure-local-codesign-identity.sh")"
+fi
+/usr/bin/codesign --force --sign "$CODESIGN_IDENTITY" --timestamp=none "$BUNDLE"
 "$ROOT/scripts/verify-desktop-app.sh" "$BUNDLE" "$ARCH" "$VARIANT" "$VERSION" "$BUILD_NUMBER" "$RELEASE_TAG"
 # Rebuild from a clean bundle so an old Swift executable cannot enter the PKG.
 rm -rf "$OUTPUT"
 mv "$BUNDLE" "$OUTPUT"
-printf 'Built %s for %s (local ad-hoc signature)\n' "$OUTPUT" "$ARCH"
+if [[ "$CODESIGN_IDENTITY" == "-" ]]; then
+  printf 'Built %s for %s (local ad-hoc signature)\n' "$OUTPUT" "$ARCH"
+else
+  printf 'Built %s for %s (signed with %s)\n' "$OUTPUT" "$ARCH" "$CODESIGN_IDENTITY"
+fi

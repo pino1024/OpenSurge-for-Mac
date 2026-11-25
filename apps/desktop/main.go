@@ -97,7 +97,10 @@ func main() {
 	app := application.New(application.Options{
 		Name: "OpenSurge", Description: "OpenSurge for Mac desktop host",
 		Assets:                      application.AssetOptions{Handler: handler, DisableLogging: true},
-		OnShutdown:                  cancel,
+		OnShutdown: func() {
+			native.UnregisterScreenshotHotKey()
+			cancel()
+		},
 		ShouldQuit:                  host.shouldQuit,
 		DisableDefaultSignalHandler: true,
 		SingleInstance: &application.SingleInstanceOptions{
@@ -151,6 +154,10 @@ func main() {
 		native.Configure(host.popup, false)
 		native.ConfigureTrayMenu(host.popup, host.trayMore)
 		native.ConfigureSettings(host.settings)
+		go func() {
+			time.Sleep(200 * time.Millisecond)
+			native.RegisterScreenshotHotKey()
+		}()
 		host.mu.Lock()
 		language := host.language
 		host.mu.Unlock()

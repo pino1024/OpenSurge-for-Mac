@@ -82,6 +82,7 @@ type Server struct {
 	measureProxyDelay     func(context.Context, config.Config, string, string, time.Duration) mihomo.ProxyDelayResult
 	probeConnectivity     func(context.Context, config.Config, ConnectivityTarget) ConnectivityResult
 	trafficSampler        *trafficRateSampler
+	trafficHistory        *trafficHistoryLedger
 	connectionObservation connectionObservationCache
 	gatewayStatus         func(context.Context, config.Config) (gateway.Status, error)
 	gatewayActivity       gatewayActivity
@@ -248,6 +249,7 @@ func New(options Options) (*Server, error) {
 		measureProxyDelay:     mihomo.MeasureProxyDelay,
 		probeConnectivity:     probeConnectivityTarget,
 		trafficSampler:        newTrafficRateSampler(),
+		trafficHistory:        newTrafficHistoryLedger(filepath.Join(store.Dir(), "traffic-history.json"), time.Local),
 		gatewayStatus: func(ctx context.Context, cfg config.Config) (gateway.Status, error) {
 			return gateway.New(cfg).Status(ctx)
 		},
@@ -354,6 +356,7 @@ func (s *Server) routes(auth func(http.Handler) http.Handler, local bool) http.H
 	mux.Handle("PUT /api/v1/device-policy", auth(http.HandlerFunc(s.handleDevicePolicy)))
 	mux.Handle("GET /api/v1/devices", auth(http.HandlerFunc(s.handleDevices)))
 	mux.Handle("GET /api/v1/device-traffic", auth(http.HandlerFunc(s.handleDeviceTraffic)))
+	mux.Handle("GET /api/v1/traffic-history", auth(http.HandlerFunc(s.handleTrafficHistory)))
 	mux.Handle("GET /api/v1/connections", auth(http.HandlerFunc(s.handleConnections)))
 	mux.Handle("POST /api/v1/devices/{device}/connections/refresh", auth(http.HandlerFunc(s.handleDeviceConnectionRefresh)))
 	mux.Handle("POST /api/v1/devices/{device}/selectors/{slot}", auth(http.HandlerFunc(s.handleDeviceSelection)))

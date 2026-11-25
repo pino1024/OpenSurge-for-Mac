@@ -42,7 +42,8 @@ native dragging and double-click behaviour; it does not cover page controls.
 Native menus follow the UI language. HTTP(S) links open in the system browser;
 confirmation, clipboard and recovery-card saving use macOS facilities. Recurring
 reads and SSE pause while the window is hidden, minimised or occluded. A native
-menu-bar icon opens a separate compact React popup (`⌘⇧M` also opens it). It follows
+menu-bar icon opens a separate compact React popup (`⌘⇧M` also opens it). `⌘⇧A`
+captures a selected screen area while the host is running. The popup follows
 the main window's language/theme and shares the authoritative sleep-prevention
 control, with recovery reminders and a diagnostic summary. Reconnect can wake the
 installed user Control Service. Full exit requires a fresh stopped/recovered status,
@@ -74,7 +75,9 @@ Preview and production single-instance identities are separate.
 The preview retains its separate identifier and output. Since v0.3, `make gui-build`
 and `make gui-installer` use this Wails host. The Swift host remains only as
 maintenance source in `apps/menubar`; its explicit legacy build writes under
-`bin/legacy/`. Local bundles are ad-hoc signed, not Developer ID signed or notarized.
+`bin/legacy/`. Local bundles are signed with a stable **OpenSurge Local Codesign**
+identity when available so Screen Recording TCC survives rebuilds; otherwise they
+are ad-hoc signed. They are not Developer ID signed or notarized.
 See [installer acceptance](../../docs/agent-wiki/sources/validation/evidence-map.md#桌面与安装) for validation limits.
 
 See [the migration history](../../docs/agent-wiki/tasks/finished_archived/desktop-migration-v0.3.md) and

@@ -381,6 +381,20 @@ export type TrafficHistoryPoint = {
   devices: Record<string, TrafficRates>
 }
 
+export type TrafficVolumeRange = 'minute' | 'hour' | 'day' | 'month'
+export type TrafficVolumePoint = { start: string; download: number }
+export type TrafficVolumeHistory = {
+  schema_version: number
+  range: TrafficVolumeRange
+  unit: TrafficVolumeRange
+  at: string
+  min_at: string
+  max_at: string
+  points: TrafficVolumePoint[]
+  total: number
+  current: number
+}
+
 export type PolicyRule = {
   id: string
   match: { domains?: string[]; ip_cidrs?: string[]; protocols?: string[]; ports?: string[]; rule_sets?: string[]; template?: string }

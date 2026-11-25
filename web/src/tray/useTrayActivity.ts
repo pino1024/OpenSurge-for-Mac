@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { connectionOwnerKey } from '../connections'
 import { desktopAction } from '../desktop'
-import type { DeviceTraffic, ProxyEnabled } from '../types'
+import type { DeviceTraffic, ProxyEnabled, TrafficVolumeHistory, TrafficVolumeRange } from '../types'
 import { watchVisibleRefresh } from '../visibility'
 
 export type HostMeters = { download: number; download_ok: boolean; cpu: number; cpu_ok: boolean; memory: number; memory_ok: boolean; disk: number; disk_ok: boolean; temperature: number; temperature_ok: boolean; fan_rpm: number; fan_ok: boolean; fan_visible: boolean; fan_min: number; fan_max: number; control_temp: number; control_percent: number; control_ok: boolean; control_active: boolean; cores: number[]; core_temps: number[]; power_temp: number; gpu_temp: number; perf_temp: number }
@@ -26,16 +26,28 @@ export function useHostMeters(enabled: boolean): HostMeters {
 
 export type TrayTrafficPoint = { time: number; upload: number; download: number }
 export type TrayTrafficSnapshot = { traffic: DeviceTraffic | null; history: TrayTrafficPoint[] | null; failed: boolean }
-type Activity = { traffic: DeviceTraffic | null; proxy: ProxyEnabled | null; history: TrayTrafficPoint[]; deviceKeys: string[]; trafficFailed: boolean; proxyFailed: boolean }
-const empty: Activity = { traffic: null, proxy: null, history: [], deviceKeys: [], trafficFailed: false, proxyFailed: false }
+type Activity = { traffic: DeviceTraffic | null; proxy: ProxyEnabled | null; history: TrayTrafficPoint[]; volume: TrafficVolumeHistory | null; deviceKeys: string[]; trafficFailed: boolean; volumeFailed: boolean; proxyFailed: boolean }
+const empty: Activity = { traffic: null, proxy: null, history: [], volume: null, deviceKeys: [], trafficFailed: false, volumeFailed: false, proxyFailed: false }
 
 // Native code keeps a bounded observation cache while WebViews sleep. The popup
 // only reads that cache while visible; slow routing reads cannot stall the chart.
-export function useTrayActivity(gateway?: string) {
+export function useTrayActivity(gateway?: string, range: TrafficVolumeRange = 'hour', at = '') {
   const [activity, setActivity] = useState<Activity>(empty)
   const running = gateway === 'running' || gateway === 'degraded'
   useEffect(() => {
-    setActivity(empty)
+    let active = true
+    const stopVolume = watchVisibleRefresh(async () => {
+      try {
+        const volume = await api.trafficHistory(range, at || undefined)
+        if (active) setActivity(current => ({ ...current, volume, volumeFailed: false }))
+      } catch {
+        if (active) setActivity(current => ({ ...current, volume: null, volumeFailed: true }))
+      }
+    }, 5_000)
+    return () => { active = false; stopVolume() }
+  }, [range, at])
+  useEffect(() => {
+    setActivity(current => ({ ...empty, proxy: current.proxy, volume: current.volume, volumeFailed: current.volumeFailed }))
     let active = true
     let rankedAt = 0
     const stopProxy = watchVisibleRefresh(async () => {

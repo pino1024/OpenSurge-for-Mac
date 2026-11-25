@@ -99,10 +99,10 @@ const (
 )
 
 type UIPreferences struct {
-	SchemaVersion  int               `json:"schema_version"`
-	Language       string            `json:"language"`
-	MenuBar        MenuBarIndicators `json:"menu_bar"`
-	DeviceAliases  map[string]string `json:"device_aliases,omitempty"`
+	SchemaVersion int               `json:"schema_version"`
+	Language      string            `json:"language"`
+	MenuBar       MenuBarIndicators `json:"menu_bar"`
+	DeviceAliases map[string]string `json:"device_aliases,omitempty"`
 }
 
 type MenuBarIndicators struct {
@@ -622,6 +622,23 @@ type DeviceTrafficTotals struct {
 type TrafficRates struct {
 	Upload   int64 `json:"upload"`
 	Download int64 `json:"download"`
+}
+
+type TrafficVolumePoint struct {
+	Start    time.Time `json:"start"`
+	Download int64     `json:"download"`
+}
+
+type TrafficVolumeHistory struct {
+	SchemaVersion int                  `json:"schema_version"`
+	Range         string               `json:"range"`
+	Unit          string               `json:"unit"`
+	At            time.Time            `json:"at"`
+	MinAt         time.Time            `json:"min_at"`
+	MaxAt         time.Time            `json:"max_at"`
+	Points        []TrafficVolumePoint `json:"points"`
+	Total         int64                `json:"total"`
+	Current       int64                `json:"current"`
 }
 
 type DevicePolicyResponse struct {

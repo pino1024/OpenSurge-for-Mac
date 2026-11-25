@@ -72,7 +72,7 @@ func (s *Server) observeConnections(ctx context.Context, cfg config.Config) Conn
 		traffic.GatewayLocal.Transport = localTransportTUN
 	}
 	if connectionErr == nil {
-		s.trafficSampler.annotate(&traffic, snapshot, local, sampledAt)
+		s.trafficHistory.Add(sampledAt, s.trafficSampler.annotate(&traffic, snapshot, local, sampledAt))
 	} else {
 		s.trafficSampler.reset()
 	}

@@ -64,7 +64,7 @@ func annotateDeviceTrafficIPv6BlockState(rows []DeviceTraffic, enabled bool) {
 	}
 }
 
-func (s *trafficRateSampler) annotate(response *DeviceTrafficResponse, snapshot mihomo.ConnectionsSnapshot, _ gatewayLocalIdentity, sampledAt time.Time) {
+func (s *trafficRateSampler) annotate(response *DeviceTrafficResponse, snapshot mihomo.ConnectionsSnapshot, _ gatewayLocalIdentity, sampledAt time.Time) int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current := make(map[string]trafficConnectionCounters, len(snapshot.Connections))
@@ -74,6 +74,7 @@ func (s *trafficRateSampler) annotate(response *DeviceTrafficResponse, snapshot 
 		}
 	}
 	response.connectionRates = make([]TrafficRates, len(snapshot.Connections))
+	var proxyDownload int64
 	elapsed := sampledAt.Sub(s.sampledAt)
 	if !s.sampledAt.IsZero() && elapsed > 0 && elapsed <= maxTrafficSampleGap {
 		byKey := map[string]*DeviceTraffic{gatewayLocalOwner: &response.GatewayLocal, unclassifiedOwner: &response.Unclassified}
@@ -85,10 +86,14 @@ func (s *trafficRateSampler) annotate(response *DeviceTrafficResponse, snapshot 
 			if !ok {
 				continue
 			}
-			rates := TrafficRates{Upload: bytesPerSecond(counterDelta(connection.Upload, previous.upload), elapsed), Download: bytesPerSecond(counterDelta(connection.Download, previous.download), elapsed)}
+			downloadDelta := counterDelta(connection.Download, previous.download)
+			rates := TrafficRates{Upload: bytesPerSecond(counterDelta(connection.Upload, previous.upload), elapsed), Download: bytesPerSecond(downloadDelta, elapsed)}
 			response.connectionRates[index] = rates
 			response.GatewayRates.Upload += rates.Upload
 			response.GatewayRates.Download += rates.Download
+			if isProxyConnection(connection) {
+				proxyDownload += downloadDelta
+			}
 			if index < len(response.connectionOwners) {
 				if row := byKey[response.connectionOwners[index]]; row != nil {
 					row.UploadRate += rates.Upload
@@ -104,6 +109,7 @@ func (s *trafficRateSampler) annotate(response *DeviceTrafficResponse, snapshot 
 	response.GatewayTotals.UploadRate = response.GatewayRates.Upload
 	response.GatewayTotals.DownloadRate = response.GatewayRates.Download
 	s.sampledAt, s.connections = sampledAt, current
+	return proxyDownload
 }
 
 func (s *trafficRateSampler) reset() {

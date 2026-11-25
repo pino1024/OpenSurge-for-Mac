@@ -9,7 +9,8 @@ import type { MenuBarIndicators, SleepPreventionStatus } from '../types'
 import { isWindowVisible, watchVisibleRefresh } from '../visibility'
 import type { MenuBarStatus, TraySnapshot } from './types'
 import { TrayUtilities } from './TrayUtilities'
-import { TrayActivity } from './TrayActivity'
+import { HostMetersRow, TrayActivity } from './TrayActivity'
+import { useHostMeters } from './useTrayActivity'
 import { saveTrayLayout, trayLayout } from './trayLayout'
 import './tray.css'
 
@@ -197,12 +198,15 @@ export function TrayApp({ menuOnly = false }: { menuOnly?: boolean } = {}) {
  const detail = gatewayStatusDetail(status?.presentation)
  const transitioning = gatewayIsTransitioning(snapshot.indicator)
  const topology = status ? ({ same_lan: '旁路由模式', same_wifi_dhcp: '局域网 DHCP 接管', isolated_lan: '独立下游 LAN' } as Record<string, string>)[status.topology] ?? status.topology : ''
+ const header = headerIndicator(snapshot.indicator, status?.topology, status?.lan_ip, detail)
  const rows = status ? [
   [t('网关'), displayLabel], [t('拓扑'), t(topology)], ['LAN IP', status.lan_ip], [t('客户端'), status.devices_error ? t('数据不完整') : String(status.client_count)],
   ['DHCP / DNS', statusLabel(status.dhcp)], ['mihomo', status.mihomo.startsWith('running') ? `${statusLabel('running')}${status.mihomo.slice(7)}` : statusLabel(status.mihomo)], ['TUN', `${takeoverLabel(status.tun)}${status.tun_interface ? ` · ${status.tun_interface}` : ''}`],
   ['PF', t(status.pf_anchor === 'loaded' ? '已加载' : '未加载')], [t('IPv4 接管'), takeoverLabel(status.ipv4_takeover)], [t('IPv6 接管'), takeoverLabel(status.ipv6_takeover)],
  ] : []
  const bypass = bypassControl(snapshot.indicator, status?.topology)
+ const meters = useHostMeters(true)
+ const metrics = metricsOverride ?? menuBarMetrics(status)
  const menu = <div className="tray-more-panel">
   <div className="tray-more-content">
    <button className="tray-browser" disabled={browserBusy} onClick={() => void openBrowser()}>{t(browserBusy ? '正在打开浏览器…' : '在浏览器中打开')}</button>
@@ -223,14 +227,16 @@ export function TrayApp({ menuOnly = false }: { menuOnly?: boolean } = {}) {
    <img src="/opensurge-icon.png" alt="" /><h1>OpenSurge</h1>
    <div className="tray-header-actions">
    {status && <button type="button" className="tray-bypass" disabled={!bypass.enabled || gatewayBusy} aria-label={t(bypass.label)} title={t(bypass.title)} onClick={() => void toggleBypass()}>{t(gatewayBusy ? bypass.busy : bypass.text)}</button>}
-   <span className={`tray-indicator ${snapshot.indicator}`} title={detail || displayLabel}><span className={`tray-dot ${transitioning ? 'transition' : snapshot.indicator}`} />{displayLabel}</span>
+   <span className={`tray-indicator ${snapshot.indicator}`} title={header.title}><span className={`tray-dot ${transitioning ? 'transition' : snapshot.indicator}`} />{header.label}</span>
    {nativeMenu ? <button className="tray-more-trigger" aria-label={t('更多操作')} title={t('更多操作')} aria-haspopup="dialog" aria-expanded={nativeMenuOpen} onClick={() => void run(() => desktopAction('toggle-tray-menu'))}>···</button> : <details className="tray-more" ref={more} onKeyDown={event => { if (event.key === 'Escape' && more.current?.open) { more.current.open = false; event.stopPropagation(); more.current.querySelector('summary')?.focus() } }}>
     <summary aria-label={t('更多操作')} title={t('更多操作')}>···</summary>
     {menu}
    </details>}
    </div>
   </header>
-  {status && <p className="tray-subtitle"><span>{t(topology)}</span><span aria-hidden="true"> · </span><span>{status.lan_ip}</span></p>}
+  <div className="tray-host-meters">
+   <HostMetersRow meters={meters} metrics={metrics} metricsReady={Boolean(status)} onMetricChange={changeMetric} />
+  </div>
   <div className="tray-content">
    {snapshot.indicator === 'recovery' && <section className="tray-notice warning" role="alert"><strong>{t('网络恢复尚未完成')}</strong><p>{recoveryLabel(status?.recovery_stage ?? '')}</p><button onClick={() => show('network')}>{t('继续恢复')}</button></section>}
    {snapshot.indicator === 'interrupted' && <section className="tray-notice warning" role="alert"><strong>{displayLabel}</strong><p>{t(status?.topology === 'same_wifi_dhcp' ? '请在网络设置中安全清理旧状态，再继续 DHCP 接管流程。' : '点标题栏“清理并开启”会先清理重启遗留状态，再启动旁路由。')}</p>{status?.topology === 'same_wifi_dhcp' ? <button onClick={() => show('network')}>{t('查看网络设置')}</button> : <button disabled={!bypass.enabled || gatewayBusy} onClick={() => void toggleBypass()}>{t(gatewayBusy ? '正在清理重启遗留状态…' : '清理并开启')}</button>}</section>}
@@ -239,7 +245,7 @@ export function TrayApp({ menuOnly = false }: { menuOnly?: boolean } = {}) {
    {!status && <section className="tray-notice" role="status"><p>{t(snapshot.indicator === 'connecting' ? '正在连接后台服务…' : '状态暂不可用。后台连接恢复后会自动更新。')}</p>{snapshot.service_actions && <button disabled={serviceBusy} onClick={() => void serviceAction('reconnect')}>{t('重新连接后台服务')}</button>}</section>}
    {status?.drift && !transitioning && <p className="tray-inline-warning">{t(status.gateway === 'stopped' ? '配置将在下次启动时应用' : '有配置待应用，当前仍使用原配置')}</p>}
    {status?.presentation?.diagnosis_warning && <p className="tray-inline-warning">{t('上次诊断有待检查项')} <button className="tray-text-button" onClick={() => show('diagnostics')}>{t('查看诊断')}</button></p>}
-   <TrayActivity gateway={status?.gateway} onOpen={show} metrics={metricsOverride ?? menuBarMetrics(status)} metricsReady={Boolean(status)} onMetricChange={changeMetric} />
+   <TrayActivity gateway={status?.gateway} onOpen={show} meters={meters} showMeters={false} />
    <section className={`tray-network ${networkExpanded ? 'expanded' : ''}`}>
     <button type="button" className="tray-network-toggle" aria-expanded={networkExpanded} aria-controls="tray-network-details" onClick={toggleNetwork}><span>{t('网络状态')}</span><span className="tray-caption">{t(networkExpanded ? '收起详情' : '查看详情')} <svg className="tray-disclosure" viewBox="0 0 12 12" aria-hidden="true"><path d="m4 2 4 4-4 4" /></svg></span></button>
     <div className="tray-network-reveal" id="tray-network-details" aria-hidden={!networkExpanded} inert={!networkExpanded}>
@@ -259,6 +265,14 @@ export function TrayApp({ menuOnly = false }: { menuOnly?: boolean } = {}) {
   </div>
   <footer className="tray-footer"><button className="primary" onClick={() => show('dashboard')}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 3H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2V9M9 2h5v5M7 9l7-7" /></svg>{t('打开 OpenSurge 面板')}</button></footer>
  </main>
+}
+
+export function headerIndicator(indicator: string, topology?: string, lanIP?: string, detail?: string): { label: string; title: string } {
+ const bypass = topology === 'same_lan'
+ const running = indicator === 'running' || indicator === 'degraded'
+ const label = bypass && running ? t('旁路由模式') : gatewayStatusLabel(indicator)
+ const title = bypass && lanIP ? lanIP : (detail || label)
+ return { label, title }
 }
 
 type BypassAction = 'start' | 'stop' | 'cleanup-start'

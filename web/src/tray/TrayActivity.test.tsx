@@ -4,10 +4,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../api'
 import { desktopAction } from '../desktop'
 import { activateLanguage, prepareLanguage } from '../i18n'
-import type { DeviceTraffic, DeviceTrafficRow } from '../types'
+import type { DeviceTraffic, DeviceTrafficRow, TrafficVolumeHistory, TrafficVolumeRange } from '../types'
 import { TrayActivity } from './TrayActivity'
 
-vi.mock('../api', () => ({ api: { proxyEnabled: vi.fn(), setProxyEnabled: vi.fn(), setUIPreferences: vi.fn() } }))
+vi.mock('../api', () => ({ api: { proxyEnabled: vi.fn(), setProxyEnabled: vi.fn(), setUIPreferences: vi.fn(), trafficHistory: vi.fn() } }))
 vi.mock('../desktop', () => ({ desktopAction: vi.fn() }))
 const row = (key: string, name: string, rate: number, connections = 1): DeviceTrafficRow => ({ key, name, ip: '192.0.2.20', mac: '', identity_source: 'registered_static', online: true, active_connections: connections, upload: 0, download: 0, upload_rate: 0, download_rate: rate })
 const fixture: DeviceTraffic = {
@@ -16,6 +16,22 @@ const fixture: DeviceTraffic = {
  devices: [row('device:tv', 'Apple TV', 8_000_000, 3), row('device:ps5', 'PS5', 3_000_000, 2), row('device:idle', 'Idle phone', 0, 0)],
  totals: { devices: 3, active_connections: 5, upload: 0, download: 0, upload_rate: 0, download_rate: 11_000_000 },
  gateway_rates: { upload: 100_000, download: 12_000_000 }, unidentified_device_connections: 0, unclassified_connections: 1, unmatched_connections: 0,
+}
+const mebibyte = 1024 * 1024
+function volumeFixture(range: TrafficVolumeRange = 'hour', current = 10 * mebibyte): TrafficVolumeHistory {
+ const count = range === 'month' ? 12 : range === 'day' ? 30 : range === 'minute' ? 60 : 24
+ const step = range === 'month' ? 30 * 86_400_000 : range === 'day' ? 86_400_000 : range === 'minute' ? 60_000 : 3_600_000
+ const now = new Date()
+ const points = Array.from({ length: count }, (_, index) => ({
+  start: new Date(Date.now() - (count - 1 - index) * step).toISOString(),
+  download: index === count - 1 ? current : mebibyte,
+ }))
+ return {
+  schema_version: 1, range, unit: range, at: now.toISOString(),
+  min_at: (range === 'month' ? new Date(now.getFullYear() - 9, 0, 1) : new Date(now.getFullYear(), now.getMonth() - 11, 1)).toISOString(),
+  max_at: now.toISOString(),
+  points, total: points.reduce((sum, point) => sum + point.download, 0), current,
+ }
 }
 beforeEach(async () => {
  await prepareLanguage('en'); activateLanguage('en')
@@ -30,6 +46,7 @@ beforeEach(async () => {
  vi.mocked(api.proxyEnabled).mockResolvedValue(proxy)
  vi.mocked(api.setProxyEnabled).mockImplementation(async enabled => ({ ...proxy, enabled, mode: enabled ? 'rule' as const : 'direct' as const, live: true }))
  vi.mocked(api.setUIPreferences).mockResolvedValue({ schema_version: 1, language: 'en', device_aliases: {} })
+ vi.mocked(api.trafficHistory).mockImplementation(async range => volumeFixture(range))
 })
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.resetAllMocks(); localStorage.clear(); delete window.__opensurgeWindowVisible; activateLanguage('zh-Hans') })
 
@@ -38,6 +55,10 @@ it('shows live rates, counts active downstream devices, and expands details befo
  await act(async () => { render(<TrayActivity gateway="running" onOpen={open} />) })
  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Traffic' })) })
  expect(screen.getByText('12 MB/s')).toBeTruthy()
+ expect(screen.getByText('33 MB')).toBeTruthy()
+ expect(document.querySelector('.tray-chart-y')?.textContent).toMatch(/10MB/)
+ expect(document.querySelector('.tray-chart-peak-guide')).toBeTruthy()
+ expect(screen.getByLabelText('Choose a day')).toBeTruthy()
  expect(screen.queryByText('Idle phone')).toBeNull()
  fireEvent.click(screen.getByRole('button', { name: /Active devices/ }))
  expect(screen.getByText('2 active LAN devices · 10 total connections')).toBeTruthy()
@@ -79,6 +100,9 @@ it('switches the chart between CPU status and network traffic', async () => {
  expect(screen.queryByText('12 MB/s')).toBeNull()
  await act(async () => { fireEvent.click(traffic) })
  expect(screen.getByText('12 MB/s')).toBeTruthy()
+ expect(screen.getByRole('button', { name: 'Hour' }).getAttribute('aria-pressed')).toBe('true')
+ expect(screen.getByRole('switch', { name: 'CPU usage' })).toBeTruthy()
+ expect(screen.getByText('18%')).toBeTruthy()
  await act(async () => { fireEvent.click(cpu) })
  expect(screen.getByText('18%')).toBeTruthy()
  expect(open).not.toHaveBeenCalled()
@@ -113,7 +137,7 @@ it('turns the proxy on and off for this Mac and LAN devices without opening the 
 })
 
 it('pauses renderer reads but displays retained native history immediately on reopening', async () => {
- const view = render(<TrayActivity gateway="running" onOpen={vi.fn()} />)
+ const view = render(<TrayActivity gateway="running" onOpen={vi.fn()} showMeters={false} />)
  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Traffic' })) })
  await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
  expect(screen.getByText('12 MB/s')).toBeTruthy()
@@ -123,15 +147,16 @@ it('pauses renderer reads but displays retained native history immediately on re
  expect(desktopAction).toHaveBeenCalledTimes(calls)
  window.__opensurgeWindowVisible = true
  await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
- expect(screen.queryByText('Sampling traffic…')).toBeNull()
+ expect(screen.queryByText('Loading traffic totals…')).toBeNull()
  expect(screen.getByText('12 MB/s')).toBeTruthy()
- expect(document.querySelector('.download-line')?.getAttribute('d')).toContain(' C ')
+ expect(document.querySelectorAll('.download-bar').length).toBe(24)
  vi.mocked(desktopAction).mockResolvedValue({ traffic: null, history: null, failed: true })
- await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+ vi.mocked(api.trafficHistory).mockRejectedValue(new Error('offline'))
+ await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
  expect(screen.getByText('Traffic unavailable')).toBeTruthy()
  expect(screen.queryByText('Apple TV')).toBeNull()
  expect(screen.queryByText('12 MB/s')).toBeNull()
- view.rerender(<TrayActivity gateway="stopped" onOpen={vi.fn()} />)
+ view.rerender(<TrayActivity gateway="stopped" onOpen={vi.fn()} showMeters={false} />)
  const stoppedCalls = vi.mocked(desktopAction).mock.calls.length
  await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
  expect(desktopAction).toHaveBeenCalledTimes(stoppedCalls)
@@ -139,61 +164,115 @@ it('pauses renderer reads but displays retained native history immediately on re
 
 it('renders cached traffic without waiting for a stalled proxy request', async () => {
  vi.mocked(api.proxyEnabled).mockReturnValue(new Promise(() => {}))
- await act(async () => { render(<TrayActivity gateway="running" onOpen={vi.fn()} />) })
+ await act(async () => { render(<TrayActivity gateway="running" onOpen={vi.fn()} showMeters={false} />) })
  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Traffic' })) })
  expect(screen.getByText('12 MB/s')).toBeTruthy()
  expect(screen.getByText('Loading…')).toBeTruthy()
  await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
- expect(desktopAction).toHaveBeenCalledTimes(7)
+ expect(desktopAction).toHaveBeenCalledTimes(6)
  expect(api.proxyEnabled).toHaveBeenCalledOnce()
 })
 
 it('does not turn the first baseline sample into a zero rate', async () => {
- let trafficReads = 0
- vi.mocked(desktopAction).mockImplementation(async action => {
-  if (action === 'host-meters') return { cpu: 0, cpu_ok: false, memory: 0, memory_ok: false, temperature: 0, temperature_ok: false, fan_rpm: 0, fan_ok: false, fan_visible: false, cores: [] }
-  if (action === 'fan-control') return { visible: true, enabled: true, points: [{ c: 60, p: 0 }, { c: 72, p: 26 }, { c: 85, p: 100 }] }
-  trafficReads++
-  if (trafficReads === 1) return { traffic: fixture, history: [{ time: Date.now(), upload: 0, download: 0 }], failed: false }
-  return { traffic: { ...fixture, sampled_at: new Date().toISOString() }, failed: false, history: [
-   { time: Date.now() - 2000, ...fixture.gateway_rates }, { time: Date.now(), ...fixture.gateway_rates },
-  ] }
+ let historyReads = 0
+ vi.mocked(api.trafficHistory).mockImplementation(async range => {
+  historyReads++
+  if (historyReads === 1) return { schema_version: 1, range, unit: range, at: '', min_at: '', max_at: '', points: [], total: 0, current: 0 }
+  return volumeFixture(range)
  })
  await act(async () => { render(<TrayActivity gateway="running" onOpen={vi.fn()} />) })
  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Traffic' })) })
- expect(screen.getByText('Sampling traffic…')).toBeTruthy()
- expect(document.querySelector('.tray-traffic-reveal')?.getAttribute('aria-hidden')).toBe('true')
- expect(screen.queryByText('12 MB/s')).toBeNull()
- await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
- expect(screen.getByText('12 MB/s')).toBeTruthy()
+ expect(screen.getByText('Loading traffic totals…')).toBeTruthy()
+ expect(screen.queryByText('33 MB')).toBeNull()
+ await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+ expect(screen.getByText('33 MB')).toBeTruthy()
  expect(document.querySelector('.tray-traffic-reveal')?.getAttribute('aria-hidden')).toBe('false')
 })
 
-it('collapses stopped or unknown traffic without treating valid zero samples as missing', async () => {
+it('keeps recorded download totals after the gateway stops and switches hour day month buckets', async () => {
  const open = vi.fn()
  const view = render(<TrayActivity gateway="stopped" onOpen={open} />)
  expect(screen.getByText('Sampling CPU…')).toBeTruthy()
- expect(document.querySelector('.tray-traffic')?.classList.contains('expanded')).toBe(true)
  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Traffic' })) })
- expect(screen.getByText('Start the gateway to see live traffic')).toBeTruthy()
- expect(document.querySelector('.tray-traffic')?.classList.contains('expanded')).toBe(false)
+ expect(screen.getByLabelText('Choose a day')).toBeTruthy()
+ expect(screen.getByText('33 MB')).toBeTruthy()
+ expect(screen.queryByText('12 MB/s')).toBeNull()
  expect(vi.mocked(desktopAction).mock.calls.every(([action]) => action === 'host-meters' || action === 'fan-control')).toBe(true)
  fireEvent.click(screen.getByRole('button', { name: 'Open controls' }))
  expect(open).toHaveBeenCalledWith('network')
  view.rerender(<TrayActivity onOpen={open} />)
- expect(screen.getByText('Waiting for gateway status…')).toBeTruthy()
+ expect(screen.getByLabelText('Choose a day')).toBeTruthy()
  expect(screen.queryByRole('button', { name: 'Open controls' })).toBeNull()
- const idle = { ...fixture, gateway_rates: { upload: 0, download: 0 } }
- vi.mocked(desktopAction).mockResolvedValue({ traffic: idle, failed: false, history: [
-  { time: Date.now() - 2000, upload: 0, download: 0 }, { time: Date.now(), upload: 0, download: 0 },
- ] })
- await act(async () => { view.rerender(<TrayActivity gateway="running" onOpen={open} />) })
+ await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Minute' })) })
+ expect(api.trafficHistory).toHaveBeenCalledWith('minute', expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:00$/))
+ expect(screen.getByLabelText('Choose an hour')).toBeTruthy()
+ expect(document.querySelectorAll('.download-bar').length).toBe(60)
+ await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Previous hour' })) })
+ expect(api.trafficHistory).toHaveBeenCalledWith('minute', expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:00$/))
+ await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Day' })) })
+ expect(api.trafficHistory).toHaveBeenCalledWith('day', expect.stringMatching(/^\d{4}-\d{2}$/))
+ expect(screen.getByLabelText('Choose a month')).toBeTruthy()
+ await act(async () => { fireEvent.click(screen.getByLabelText('Choose a month')) })
+ expect(screen.getByRole('dialog', { name: 'Choose a month' })).toBeTruthy()
+ await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Previous month' })) })
+ expect(api.trafficHistory).toHaveBeenCalledWith('day', expect.stringMatching(/^\d{4}-\d{2}$/))
+ await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Month' })) })
+ expect(api.trafficHistory).toHaveBeenCalledWith('month', expect.stringMatching(/^\d{4}$/))
+ expect(screen.getByLabelText('Choose a year')).toBeTruthy()
+ await act(async () => { fireEvent.click(screen.getByLabelText('Choose a year')) })
+ expect(screen.getByRole('dialog', { name: 'Choose a year' })).toBeTruthy()
+ expect(document.querySelectorAll('.download-bar').length).toBe(12)
+ await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Previous year' })) })
+ expect(api.trafficHistory).toHaveBeenCalledWith('month', expect.stringMatching(/^\d{4}$/))
+})
+
+it('draws occupied hourly bars and shows a tip immediately', async () => {
+ const now = new Date()
+ const hourPoints = Array.from({ length: 24 }, (_, hour) => ({
+  start: new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour).toISOString(),
+  download: hour === 21 || hour === 22 ? 4 * mebibyte : 0,
+ }))
+ vi.mocked(api.trafficHistory).mockImplementation(async range => {
+  if (range !== 'hour') return volumeFixture(range)
+  return { ...volumeFixture('hour'), points: hourPoints, total: 8 * mebibyte, current: 4 * mebibyte }
+ })
+ await act(async () => { render(<TrayActivity gateway="running" onOpen={vi.fn()} />) })
  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Traffic' })) })
- expect(document.querySelector('.tray-traffic')?.classList.contains('expanded')).toBe(true)
- expect(screen.getAllByText('0 B/s').length).toBeGreaterThanOrEqual(2)
- view.rerender(<TrayActivity gateway="stopped" onOpen={open} />)
- expect(document.querySelector('.tray-traffic-reveal')?.getAttribute('aria-hidden')).toBe('true')
- expect(screen.getByText('Start the gateway to see live traffic')).toBeTruthy()
+ expect(document.querySelectorAll('.download-bar').length).toBe(5)
+ expect([...document.querySelectorAll('.download-bar')].filter(bar => (bar as HTMLElement).style.height !== '0%')).toHaveLength(2)
+ const plot = document.querySelector('.tray-chart-plot') as HTMLElement
+ plot.getBoundingClientRect = () => ({ x: 0, y: 0, top: 0, left: 0, bottom: 52, right: 200, width: 200, height: 52, toJSON: () => ({}) })
+ fireEvent.pointerMove(plot, { clientX: 180, clientY: 20 })
+ expect(document.querySelector('.tray-chart-tip')?.textContent).toMatch(/MB/)
+})
+
+it('returns every period picker to now when switching ranges', async () => {
+ await act(async () => { render(<TrayActivity gateway="running" onOpen={vi.fn()} />) })
+ await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Traffic' })) })
+ const today = screen.getByLabelText('Choose a day').textContent
+ await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Previous day' })) })
+ expect((screen.getByRole('button', { name: 'Jump to now' }) as HTMLButtonElement).disabled).toBe(false)
+ await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Day' })) })
+ expect((screen.getByRole('button', { name: 'Jump to now' }) as HTMLButtonElement).disabled).toBe(true)
+ await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Previous month' })) })
+ await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Hour' })) })
+ expect(screen.getByLabelText('Choose a day').textContent).toBe(today)
+ expect((screen.getByRole('button', { name: 'Jump to now' }) as HTMLButtonElement).disabled).toBe(true)
+})
+
+it('resets every period picker to now', async () => {
+ await act(async () => { render(<TrayActivity gateway="running" onOpen={vi.fn()} />) })
+ await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Traffic' })) })
+ const today = screen.getByLabelText('Choose a day').textContent
+ expect((screen.getByRole('button', { name: 'Jump to now' }) as HTMLButtonElement).disabled).toBe(true)
+ await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Previous day' })) })
+ await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Day' })) })
+ await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Previous month' })) })
+ expect((screen.getByRole('button', { name: 'Jump to now' }) as HTMLButtonElement).disabled).toBe(false)
+ await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Jump to now' })) })
+ await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Hour' })) })
+ expect(screen.getByLabelText('Choose a day').textContent).toBe(today)
+ expect((screen.getByRole('button', { name: 'Jump to now' }) as HTMLButtonElement).disabled).toBe(true)
 })
 
 it('shows the fan curve axis in rpm', async () => {
@@ -210,12 +289,14 @@ it('shows the fan curve axis in rpm', async () => {
  expect(screen.getByText('72°C · 2014 rpm')).toBeTruthy()
 })
 
-it('remembers the selected chart and the open device list', async () => {
+it('remembers the selected chart, traffic range, and the open device list', async () => {
  const view = render(<TrayActivity gateway="running" onOpen={vi.fn()} />)
- await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Fan' })) })
+ await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Traffic' })) })
+ await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Day' })) })
  fireEvent.click(screen.getByRole('button', { name: /Active devices/ }))
  view.unmount()
  render(<TrayActivity gateway="running" onOpen={vi.fn()} />)
- expect((screen.getByRole('button', { name: 'Fan' }) as HTMLButtonElement).getAttribute('aria-pressed')).toBe('true')
+ expect((screen.getByRole('button', { name: 'Traffic' }) as HTMLButtonElement).getAttribute('aria-pressed')).toBe('true')
+ expect((screen.getByRole('button', { name: 'Day' }) as HTMLButtonElement).getAttribute('aria-pressed')).toBe('true')
  expect(screen.getByRole('button', { name: /Active devices/ }).getAttribute('aria-expanded')).toBe('true')
 })
