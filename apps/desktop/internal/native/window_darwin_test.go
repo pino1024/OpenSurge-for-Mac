@@ -24,6 +24,65 @@ func TestHostDiskPercent(t *testing.T) {
 	t.Logf("host disk %.1f%%", p)
 }
 
+func TestHostMemoryTotal(t *testing.T) {
+	total, ok := HostMemoryTotal()
+	if !ok || total < 1<<30 {
+		t.Fatalf("host memory total %d ok=%v", total, ok)
+	}
+	t.Logf("host memory total %d", total)
+}
+
+func TestHostDiskBytes(t *testing.T) {
+	used, total, ok := HostDiskBytes()
+	if !ok || total == 0 || used > total {
+		t.Fatalf("host disk used=%d total=%d ok=%v", used, total, ok)
+	}
+	t.Logf("host disk %d / %d", used, total)
+}
+
+func TestHostGPUPercent(t *testing.T) {
+	p, ok := HostGPUPercent()
+	if !ok {
+		t.Log("host GPU utilization unavailable")
+		return
+	}
+	if p < 0 || p > 100 {
+		t.Fatalf("implausible GPU percent %.1f", p)
+	}
+	t.Logf("host GPU %.1f%%", p)
+}
+
+func TestHostGPUInfo(t *testing.T) {
+	device, renderer, tiler, cores, memUsed, memAlloc, ok := HostGPUInfo()
+	if !ok {
+		t.Log("host GPU utilization unavailable")
+		return
+	}
+	if device < 0 || device > 100 || renderer < 0 || renderer > 100 || tiler < 0 || tiler > 100 {
+		t.Fatalf("implausible GPU info device=%.1f renderer=%.1f tiler=%.1f", device, renderer, tiler)
+	}
+	if cores < 0 || cores > 64 {
+		t.Fatalf("implausible GPU core count %d", cores)
+	}
+	if memAlloc > 0 && memUsed > memAlloc*4 {
+		t.Fatalf("implausible GPU memory %d / %d", memUsed, memAlloc)
+	}
+	t.Logf("host GPU device %.1f%% renderer %.1f%% tiler %.1f%% cores %d memory %d / %d", device, renderer, tiler, cores, memUsed, memAlloc)
+}
+
+func TestHostNPUPercent(t *testing.T) {
+	HostNPUPercent()
+	p, ok := HostNPUPercent()
+	if !ok {
+		t.Log("host NPU occupancy unavailable")
+		return
+	}
+	if p < 0 || p > 100 {
+		t.Fatalf("implausible NPU percent %.1f", p)
+	}
+	t.Logf("host NPU %.1f%%", p)
+}
+
 func TestFanSample(t *testing.T) {
 	c, cOK, rpm, rpmOK, minRPM, maxRPM := FanSample()
 	if !rpmOK {

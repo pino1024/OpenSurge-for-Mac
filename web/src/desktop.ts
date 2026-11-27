@@ -72,6 +72,11 @@ export async function desktopAction<T = { ok: boolean }>(action: string, body: R
       desktop_uninstall_login: '无法关闭登录项。请在系统设置中关闭后重试卸载。',
       desktop_uninstall_restore: '卸载未完成，登录项也未能恢复。请检查系统登录项设置。',
       desktop_uninstall_failed: '卸载未完成。请重新连接后台服务并检查安装状态。',
+      desktop_display_need_two: '需要两台显示器才能记住布局',
+      desktop_display_not_saved: '还没有保存过布局，请先保存当前布局',
+      desktop_display_changed: '显示器已更换，请先保存当前布局',
+      desktop_display_restore_failed: '无法应用显示器布局',
+      desktop_display_unavailable: '当前 App 无法调整显示器布局',
     }
     throw new Error(t(messages[failure?.error?.code ?? ''] ?? '桌面操作未完成，请重试。'))
   }

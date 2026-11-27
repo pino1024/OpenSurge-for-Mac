@@ -18,6 +18,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 	"open-mihomo-gateway/apps/desktop/internal/controlclient"
 	"open-mihomo-gateway/apps/desktop/internal/desktopserver"
+	"open-mihomo-gateway/apps/desktop/internal/displays"
 	"open-mihomo-gateway/apps/desktop/internal/menustatus"
 	"open-mihomo-gateway/apps/desktop/internal/native"
 	"open-mihomo-gateway/apps/desktop/internal/servicelife"
@@ -69,6 +70,7 @@ func main() {
 		return host.client.Read(ctx, "/api/v1/device-traffic", 4<<20)
 	})
 	host.status = menustatus.New(host.readMenuStatus, host.menuStatusChanged)
+	host.displayRestore = displays.New(directory)
 	lifetime, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	assets, err := desktopserver.New(webui.FS(), host.client, host.actions())
@@ -96,7 +98,7 @@ func main() {
 	})
 	app := application.New(application.Options{
 		Name: "OpenSurge", Description: "OpenSurge for Mac desktop host",
-		Assets:                      application.AssetOptions{Handler: handler, DisableLogging: true},
+		Assets: application.AssetOptions{Handler: handler, DisableLogging: true},
 		OnShutdown: func() {
 			native.UnregisterScreenshotHotKey()
 			cancel()
@@ -170,6 +172,7 @@ func main() {
 		// tray/settings action.
 		native.RefreshDockVisibility()
 		close(ready)
+		host.displayRestore.Start(lifetime)
 		go func() {
 			// Only the installed bundle wakes the installed user job on launch.
 			// Production smoke acceptance uses the same path with a fake runner.

@@ -184,6 +184,40 @@ func TestSettingsCapabilities(t *testing.T) {
 	}
 }
 
+func TestDisplayRestoreActions(t *testing.T) {
+	calls := []string{}
+	a := &Actions{DisplayRestore: func(_ context.Context, action string) (any, error) {
+		calls = append(calls, action)
+		return map[string]any{"configured": action != "status", "needed": "none"}, nil
+	}}
+	for _, test := range []struct {
+		body string
+		want int
+	}{
+		{`{}`, 200},
+		{`{"action":"status"}`, 200},
+		{`{"action":"snapshot"}`, 200},
+		{`{"action":"restore"}`, 200},
+		{`{"action":"ensure"}`, 400},
+		{`{"action":"snapshot","page":"dashboard"}`, 400},
+	} {
+		w := httptest.NewRecorder()
+		a.ServeHTTP(w, httptest.NewRequest("POST", "/desktop/v1/display-restore", strings.NewReader(test.body)))
+		if w.Code != test.want {
+			t.Fatalf("%s: got %d %s", test.body, w.Code, w.Body.String())
+		}
+	}
+	if strings.Join(calls, ",") != "status,status,snapshot,restore" {
+		t.Fatalf("calls=%v", calls)
+	}
+	a.DisplayRestore = nil
+	w := httptest.NewRecorder()
+	a.ServeHTTP(w, httptest.NewRequest("POST", "/desktop/v1/display-restore", strings.NewReader(`{"action":"snapshot"}`)))
+	if w.Code != 503 {
+		t.Fatalf("unavailable: %d", w.Code)
+	}
+}
+
 func TestDNSExportIsBoundedAndUsesNativeSaveSelection(t *testing.T) {
 	calls := 0
 	a := &Actions{SaveDNSFile: func(name, text string) (bool, error) {

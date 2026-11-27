@@ -19,7 +19,12 @@ unsigned long long openSurgeLinkIbytes(void);
 int openSurgeHostCPU(unsigned long long *used, unsigned long long *total);
 int openSurgeCoreCPU(unsigned long long *used, unsigned long long *total, int capacity);
 int openSurgeHostMemory(double *percent);
+int openSurgeHostMemoryTotal(unsigned long long *total);
 int openSurgeHostDisk(double *percent);
+int openSurgeHostDiskBytes(unsigned long long *used, unsigned long long *total);
+int openSurgeHostGPU(double *percent);
+int openSurgeHostGPUInfo(double *device, double *renderer, double *tiler, int *cores, double *memUsed, double *memAlloc);
+int openSurgeHostNPU(double *percent);
 int openSurgeCPUTempC(double *celsius);
 int openSurgeCoreTemps(double *out, int capacity);
 int openSurgeGroupTemps(double *power, double *gpu, double *performance);
@@ -164,6 +169,62 @@ func HostMemoryPercent() (float64, bool) {
 func HostDiskPercent() (float64, bool) {
 	var percent C.double
 	if C.openSurgeHostDisk(&percent) == 0 {
+		return 0, false
+	}
+	return float64(percent), true
+}
+
+// HostMemoryTotal is this Mac's installed RAM from hw.memsize.
+func HostMemoryTotal() (uint64, bool) {
+	var total C.ulonglong
+	if C.openSurgeHostMemoryTotal(&total) == 0 {
+		return 0, false
+	}
+	return uint64(total), true
+}
+
+// HostDiskBytes is used and total capacity of the internal disks counted by
+// HostDiskPercent.
+func HostDiskBytes() (used, total uint64, ok bool) {
+	var usedBytes, totalBytes C.ulonglong
+	if C.openSurgeHostDiskBytes(&usedBytes, &totalBytes) == 0 {
+		return 0, 0, false
+	}
+	return uint64(usedBytes), uint64(totalBytes), true
+}
+
+// HostGPUPercent is the busiest online GPU's Device Utilization %, falling
+// back to GPU Activity(%). Missing statistics are not reported as 0.
+func HostGPUPercent() (float64, bool) {
+	device, _, _, _, _, _, ok := HostGPUInfo()
+	return device, ok
+}
+
+// HostGPUInfo is Device / Renderer / Tiler occupancy, gpu-core-count, and
+// unified GPU memory in use / allocated for the busiest online GPU. Missing
+// statistics are not reported as 0.
+func HostGPUInfo() (device, renderer, tiler float64, cores int, memUsed, memAlloc uint64, ok bool) {
+	var d, r, t, used, alloc C.double
+	var n C.int
+	if C.openSurgeHostGPUInfo(&d, &r, &t, &n, &used, &alloc) == 0 {
+		return 0, 0, 0, 0, 0, 0, false
+	}
+	if used < 0 {
+		used = 0
+	}
+	if alloc < 0 {
+		alloc = 0
+	}
+	return float64(d), float64(r), float64(t), int(n), uint64(used), uint64(alloc), true
+}
+
+// HostNPUPercent is Apple Neural Engine occupancy: the busiest ANE controller's
+// IOP State Running residency (ANE and ANE1 on dual-die chips). This is
+// controller awake time, not shader-style compute occupancy. Missing
+// statistics are not reported as 0.
+func HostNPUPercent() (float64, bool) {
+	var percent C.double
+	if C.openSurgeHostNPU(&percent) == 0 {
 		return 0, false
 	}
 	return float64(percent), true

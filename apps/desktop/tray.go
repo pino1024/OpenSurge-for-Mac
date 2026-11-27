@@ -42,6 +42,18 @@ type hostMeterSample struct {
 	PowerTemp      float64   `json:"power_temp"`
 	GPUTemp        float64   `json:"gpu_temp"`
 	PerfTemp       float64   `json:"perf_temp"`
+	GPU            float64   `json:"gpu"`
+	GPUOK          bool      `json:"gpu_ok"`
+	GPURenderer    float64   `json:"gpu_renderer"`
+	GPUTiler       float64   `json:"gpu_tiler"`
+	GPUMemory      float64   `json:"gpu_memory"`
+	GPUMemoryOK    bool      `json:"gpu_memory_ok"`
+	NPU            float64   `json:"npu"`
+	NPUOK          bool      `json:"npu_ok"`
+	MemoryUsed     int64     `json:"memory_used"`
+	MemoryTotal    int64     `json:"memory_total"`
+	DiskUsed       int64     `json:"disk_used"`
+	DiskTotal      int64     `json:"disk_total"`
 }
 
 type hostMeterState struct {
@@ -86,6 +98,36 @@ func (h *desktopHost) recordHostMeters(cpu, memory, disk, temp, fan, fanMin, fan
 		sample.CoreTemps = append([]float64(nil), coreTemps...)
 	}
 	sample.PowerTemp, sample.GPUTemp, sample.PerfTemp = powerTemp, gpuTemp, perfTemp
+	sample.GPU, sample.GPUOK = 0, false
+	sample.GPURenderer, sample.GPUTiler = 0, 0
+	sample.GPUMemory, sample.GPUMemoryOK = 0, false
+	sample.NPU, sample.NPUOK = 0, false
+	if gpu, renderer, tiler, _, memUsed, memAlloc, ok := native.HostGPUInfo(); ok {
+		sample.GPU, sample.GPUOK = gpu, true
+		sample.GPURenderer, sample.GPUTiler = renderer, tiler
+		if memAlloc > 0 {
+			sample.GPUMemory = 100 * float64(memUsed) / float64(memAlloc)
+			if sample.GPUMemory > 100 {
+				sample.GPUMemory = 100
+			}
+			sample.GPUMemoryOK = true
+		}
+	}
+	if npu, ok := native.HostNPUPercent(); ok {
+		sample.NPU, sample.NPUOK = npu, true
+	}
+	sample.MemoryUsed, sample.MemoryTotal = 0, 0
+	if total, ok := native.HostMemoryTotal(); ok && memoryOK && memory >= 0 {
+		sample.MemoryTotal = int64(total)
+		sample.MemoryUsed = int64(float64(total) * memory / 100)
+		if sample.MemoryUsed > sample.MemoryTotal {
+			sample.MemoryUsed = sample.MemoryTotal
+		}
+	}
+	sample.DiskUsed, sample.DiskTotal = 0, 0
+	if used, total, ok := native.HostDiskBytes(); ok {
+		sample.DiskUsed, sample.DiskTotal = int64(used), int64(total)
+	}
 }
 
 func (h *desktopHost) hostMeters() hostMeterSample {
@@ -141,7 +183,7 @@ func (h *desktopHost) runMenuBarTraffic(ctx context.Context) {
 	var memOK, diskOK bool
 	var prevCoreUsed, prevCoreTotal []uint64
 	var corePercents []float64
-	ticker := time.NewTicker(time.Second)
+	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	for {
 		select {
@@ -235,7 +277,7 @@ func (h *desktopHost) runMenuBarTraffic(ctx context.Context) {
 			}
 			download := trayactivity.MacDownloadRate(link, h.activity.Snapshot())
 			h.recordHostMeters(cpuPercent, memPercent, diskPercent, tempC, fanRPM, fanMin, fanMax, percentOK, memOK, diskOK, tempOK, fanOK, fanVisible, cores, native.CoreTemps(), powerTemp, gpuTemp, perfTemp, download, elapsed > 0)
-			native.SetMenuBarTraffic(trayactivity.FormatMenuBarStats(download, cpuPercent, memPercent, diskPercent, tempC, tempOK, fanRPM, fanOK, show))
+			native.SetMenuBarTraffic(trayactivity.FormatMenuBarStats(download, cpuPercent, h.hostMeters().GPU, memPercent, diskPercent, tempC, tempOK, fanRPM, fanOK, show))
 		}
 	}
 }
@@ -291,6 +333,7 @@ func (h *desktopHost) menuStatusChanged(snapshot menustatus.Snapshot) {
 			h.menuBarShow = trayactivity.MenuBarShow{
 				Download:    status.UIPreferences.MenuBar.Download,
 				CPU:         status.UIPreferences.MenuBar.CPU,
+				GPU:         status.UIPreferences.MenuBar.GPU,
 				Memory:      status.UIPreferences.MenuBar.Memory,
 				Disk:        status.UIPreferences.MenuBar.Disk,
 				Temperature: status.UIPreferences.MenuBar.Temperature,

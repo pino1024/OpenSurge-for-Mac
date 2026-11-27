@@ -108,6 +108,7 @@ type UIPreferences struct {
 type MenuBarIndicators struct {
 	Download    bool `json:"download"`
 	CPU         bool `json:"cpu"`
+	GPU         bool `json:"gpu"`
 	Memory      bool `json:"memory"`
 	Disk        bool `json:"disk"`
 	Temperature bool `json:"temperature"`

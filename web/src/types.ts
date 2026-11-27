@@ -213,7 +213,7 @@ export type Overview = {
 }
 
 export type RequestedLanguage = 'system' | 'zh-Hans' | 'en'
-export type MenuBarIndicators = { download: boolean; cpu: boolean; memory: boolean; disk: boolean; temperature: boolean }
+export type MenuBarIndicators = { download: boolean; cpu: boolean; gpu: boolean; memory: boolean; disk: boolean; temperature: boolean }
 export type UIPreferences = { schema_version: number; language: RequestedLanguage; menu_bar?: MenuBarIndicators; device_aliases?: Record<string, string> }
 
 export type Source = {

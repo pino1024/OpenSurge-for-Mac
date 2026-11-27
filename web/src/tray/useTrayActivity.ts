@@ -5,8 +5,8 @@ import { desktopAction } from '../desktop'
 import type { DeviceTraffic, ProxyEnabled, TrafficVolumeHistory, TrafficVolumeRange } from '../types'
 import { watchVisibleRefresh } from '../visibility'
 
-export type HostMeters = { download: number; download_ok: boolean; cpu: number; cpu_ok: boolean; memory: number; memory_ok: boolean; disk: number; disk_ok: boolean; temperature: number; temperature_ok: boolean; fan_rpm: number; fan_ok: boolean; fan_visible: boolean; fan_min: number; fan_max: number; control_temp: number; control_percent: number; control_ok: boolean; control_active: boolean; cores: number[]; core_temps: number[]; power_temp: number; gpu_temp: number; perf_temp: number }
-const emptyMeters: HostMeters = { download: 0, download_ok: false, cpu: 0, cpu_ok: false, memory: 0, memory_ok: false, disk: 0, disk_ok: false, temperature: 0, temperature_ok: false, fan_rpm: 0, fan_ok: false, fan_visible: false, fan_min: 0, fan_max: 0, control_temp: 0, control_percent: 0, control_ok: false, control_active: false, cores: [], core_temps: [], power_temp: 0, gpu_temp: 0, perf_temp: 0 }
+export type HostMeters = { download: number; download_ok: boolean; cpu: number; cpu_ok: boolean; memory: number; memory_ok: boolean; disk: number; disk_ok: boolean; temperature: number; temperature_ok: boolean; fan_rpm: number; fan_ok: boolean; fan_visible: boolean; fan_min: number; fan_max: number; control_temp: number; control_percent: number; control_ok: boolean; control_active: boolean; cores: number[]; core_temps: number[]; power_temp: number; gpu_temp: number; perf_temp: number; gpu: number; gpu_ok: boolean; gpu_renderer: number; gpu_tiler: number; gpu_memory: number; gpu_memory_ok: boolean; npu: number; npu_ok: boolean; memory_used: number; memory_total: number; disk_used: number; disk_total: number }
+const emptyMeters: HostMeters = { download: 0, download_ok: false, cpu: 0, cpu_ok: false, memory: 0, memory_ok: false, disk: 0, disk_ok: false, temperature: 0, temperature_ok: false, fan_rpm: 0, fan_ok: false, fan_visible: false, fan_min: 0, fan_max: 0, control_temp: 0, control_percent: 0, control_ok: false, control_active: false, cores: [], core_temps: [], power_temp: 0, gpu_temp: 0, perf_temp: 0, gpu: 0, gpu_ok: false, gpu_renderer: 0, gpu_tiler: 0, gpu_memory: 0, gpu_memory_ok: false, npu: 0, npu_ok: false, memory_used: 0, memory_total: 0, disk_used: 0, disk_total: 0 }
 
 export function useHostMeters(enabled: boolean): HostMeters {
   const [meters, setMeters] = useState(emptyMeters)
@@ -18,7 +18,7 @@ export function useHostMeters(enabled: boolean): HostMeters {
         const next = await desktopAction<HostMeters>('host-meters')
         if (active && Array.isArray(next?.cores)) setMeters({ ...emptyMeters, ...next, cores: next.cores, core_temps: Array.isArray(next.core_temps) ? next.core_temps : [] })
       } catch { /* keep the last sample */ }
-    }, 1_000)
+    }, 2_000)
     return () => { active = false; stop() }
   }, [enabled])
   return meters
@@ -76,14 +76,20 @@ export function useTrayActivity(gateway?: string, range: TrafficVolumeRange = 'h
         const deviceKeys = (rerank ? ranked : [...retained, ...ranked.filter(key => !retained.includes(key))]).slice(0, 2)
         return { ...current, traffic: next, history: snapshot.history ?? [], deviceKeys, trafficFailed: snapshot.failed }
       })
-    }, 1_000)
+    }, 2_000)
     return () => { active = false; stopTraffic(); stopProxy() }
   }, [running])
 
   const applyProxy = async (enabled: boolean) => {
-    const updated = await api.setProxyEnabled(enabled)
-    setActivity(current => ({ ...current, proxy: updated, proxyFailed: false }))
-    return updated
+    setActivity(current => current.proxy ? { ...current, proxy: { ...current.proxy, enabled }, proxyFailed: false } : current)
+    try {
+      const updated = await api.setProxyEnabled(enabled)
+      setActivity(current => ({ ...current, proxy: updated, proxyFailed: false }))
+      return updated
+    } catch (cause) {
+      setActivity(current => current.proxy ? { ...current, proxy: { ...current.proxy, enabled: !enabled } } : current)
+      throw cause
+    }
   }
 
   return { ...activity, traffic: running ? activity.traffic : null, history: running ? activity.history : [], deviceKeys: running ? activity.deviceKeys : [], trafficFailed: running ? activity.trafficFailed : false, applyProxy }

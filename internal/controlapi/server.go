@@ -785,6 +785,7 @@ func (s *Server) handleUIPreferences(w http.ResponseWriter, r *http.Request) {
 		MenuBar       *struct {
 			Download    *bool `json:"download"`
 			CPU         *bool `json:"cpu"`
+			GPU         *bool `json:"gpu"`
 			Memory      *bool `json:"memory"`
 			Disk        *bool `json:"disk"`
 			Temperature *bool `json:"temperature"`
@@ -812,6 +813,9 @@ func (s *Server) handleUIPreferences(w http.ResponseWriter, r *http.Request) {
 		}
 		if patch.MenuBar.CPU != nil {
 			preferences.MenuBar.CPU = *patch.MenuBar.CPU
+		}
+		if patch.MenuBar.GPU != nil {
+			preferences.MenuBar.GPU = *patch.MenuBar.GPU
 		}
 		if patch.MenuBar.Memory != nil {
 			preferences.MenuBar.Memory = *patch.MenuBar.Memory

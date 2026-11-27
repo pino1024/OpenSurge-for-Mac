@@ -13,6 +13,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"open-mihomo-gateway/apps/desktop/internal/controlclient"
 	"open-mihomo-gateway/apps/desktop/internal/desktopactions"
+	"open-mihomo-gateway/apps/desktop/internal/displays"
 	"open-mihomo-gateway/apps/desktop/internal/fan"
 	"open-mihomo-gateway/apps/desktop/internal/loginitem"
 	"open-mihomo-gateway/apps/desktop/internal/menustatus"
@@ -24,26 +25,27 @@ import (
 )
 
 type desktopHost struct {
-	app           *application.App
-	main          *application.WebviewWindow
-	settings      *application.WebviewWindow
-	client        *controlclient.Client
-	mu            sync.Mutex
-	language      string
-	menuBarShow   trayactivity.MenuBarShow
-	meters        hostMeterState
-	popup         *application.WebviewWindow
-	trayMore      *application.WebviewWindow
-	tray          *application.SystemTray
-	status        *menustatus.Monitor
-	activity      *trayactivity.Monitor
-	services      *servicelife.Coordinator
-	quitBusy      atomic.Bool
-	quitting      atomic.Bool
-	login         *loginitem.Manager
-	updates       *updates.Checker
-	loginSettings func() error
-	uninstaller   *uninstall.Manager
+	app            *application.App
+	main           *application.WebviewWindow
+	settings       *application.WebviewWindow
+	client         *controlclient.Client
+	mu             sync.Mutex
+	language       string
+	menuBarShow    trayactivity.MenuBarShow
+	meters         hostMeterState
+	popup          *application.WebviewWindow
+	trayMore       *application.WebviewWindow
+	tray           *application.SystemTray
+	status         *menustatus.Monitor
+	activity       *trayactivity.Monitor
+	services       *servicelife.Coordinator
+	quitBusy       atomic.Bool
+	quitting       atomic.Bool
+	login          *loginitem.Manager
+	updates        *updates.Checker
+	loginSettings  func() error
+	uninstaller    *uninstall.Manager
+	displayRestore *displays.Manager
 }
 
 func (h *desktopHost) show(path string) {
@@ -138,6 +140,40 @@ func (h *desktopHost) actions() *desktopactions.Actions {
 				return result, err
 			})
 		},
+		DisplayRestore: h.handleDisplayRestore,
+	}
+}
+
+func displayRestoreFailure(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, displays.ErrNeedTwo):
+		return &desktopactions.Failure{Code: "desktop_display_need_two"}
+	case errors.Is(err, displays.ErrNotSaved):
+		return &desktopactions.Failure{Code: "desktop_display_not_saved"}
+	case errors.Is(err, displays.ErrChanged):
+		return &desktopactions.Failure{Code: "desktop_display_changed"}
+	default:
+		return &desktopactions.Failure{Code: "desktop_display_restore_failed"}
+	}
+}
+
+func (h *desktopHost) handleDisplayRestore(ctx context.Context, action string) (any, error) {
+	if h.displayRestore == nil {
+		return nil, &desktopactions.Failure{Code: "desktop_display_unavailable"}
+	}
+	switch action {
+	case "status":
+		return h.displayRestore.Status(), nil
+	case "snapshot":
+		status, err := h.displayRestore.Save(ctx)
+		return status, displayRestoreFailure(err)
+	case "restore":
+		status, err := h.displayRestore.Restore(ctx)
+		return status, displayRestoreFailure(err)
+	default:
+		return nil, &desktopactions.Failure{Code: "desktop_display_unavailable"}
 	}
 }
 

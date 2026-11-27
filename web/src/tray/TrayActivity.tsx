@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { DeviceAliasField } from '../components/DeviceAliasField'
 import { connectionDeviceName, connectionOwnerKey } from '../connections'
@@ -7,10 +7,10 @@ import { formatBytes, formatRate } from '../trafficFormat'
 import type { MenuBarIndicators, TrafficVolumeHistory } from '../types'
 import { FanCurve } from './FanCurve'
 import { useFanConfig } from './fanConfig'
-import { saveTrayLayout, trayLayout, type TrayTrafficRange } from './trayLayout'
+import { saveTrayLayout, trayLayout, type TrayChart, type TrayTrafficRange } from './trayLayout'
 import { useHostMeters, useTrayActivity, type HostMeters } from './useTrayActivity'
 
-const defaultMetrics: MenuBarIndicators = { download: true, cpu: true, memory: true, disk: true, temperature: true }
+const defaultMetrics: MenuBarIndicators = { download: true, cpu: true, gpu: true, memory: true, disk: true, temperature: true }
 
 function formatMeterRate(value: number) {
   if (!Number.isFinite(value) || value < 0) return '—'
@@ -20,28 +20,130 @@ function formatMeterRate(value: number) {
   return `${Math.round(value / 1_000_000_000)}G`
 }
 
+function formatTemp(value: number) {
+  return value > 0 ? `${Math.round(value)}°` : '—'
+}
+
+function formatPercent(ok: boolean, value: number) {
+  return ok ? `${Math.round(value)}%` : '—'
+}
+
+const CPU_SEGMENTS = 14
+
+function MeterBars({ items, label }: { items: { name?: string; value: number; temp?: number }[]; label: string }) {
+  const named = items.some(item => item.name)
+  return <div className={named ? 'cpu-bars named' : 'cpu-bars'} role="img" aria-label={label}>
+    {items.map((item, index) => {
+      const lit = Math.round(Math.min(100, Math.max(0, item.value)) / 100 * CPU_SEGMENTS)
+      const temp = item.temp
+      const tempLabel = typeof temp === 'number' && temp > 0 ? ` · ${Math.round(temp)}°C` : ''
+      const title = `${item.name ?? index + 1} · ${Math.round(item.value)}%${tempLabel}`
+      return <div className="cpu-bar" key={item.name ?? index} title={title}>
+        <div className="cpu-segs">{Array.from({ length: CPU_SEGMENTS }, (_, segment) => <span key={segment} className={segment < lit ? 'cpu-seg on' : 'cpu-seg'} />)}</div>
+        {item.name ? <span className="cpu-name">{item.name}</span> : typeof temp === 'number' && temp > 0 ? <span className="cpu-temp">{Math.round(temp)}°</span> : null}
+      </div>
+    })}
+  </div>
+}
+
+function compactMemory(bytes: number) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '—'
+  const gb = bytes / 1_073_741_824
+  return gb >= 10 ? `${Math.round(gb)}GB` : `${gb.toFixed(1)}GB`
+}
+
+function compactDisk(bytes: number) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '—'
+  const gb = bytes / 1_000_000_000
+  return gb >= 10 ? `${Math.round(gb)}GB` : `${gb.toFixed(1)}GB`
+}
+
+const RING_CX = 59.5
+const RING_CY = 61.48715261785473
+const RING_R = 51.5
+const RING_START = 148.69008689281117 * Math.PI / 180
+const RING_SWEEP = 242.6198262143777 * Math.PI / 180
+const RING_TOP_GAP = 64
+
+function ringPoint(progress: number) {
+  const angle = RING_START + RING_SWEEP * progress
+  return { x: RING_CX + RING_R * Math.cos(angle), y: RING_CY + RING_R * Math.sin(angle) }
+}
+
+function ringSegment(from: number, to: number) {
+  const start = Math.max(0, Math.min(1, from))
+  const end = Math.max(0, Math.min(1, to))
+  if (end <= start) return ''
+  const p0 = ringPoint(start)
+  const p1 = ringPoint(end)
+  const large = RING_SWEEP * (end - start) > Math.PI ? 1 : 0
+  return `M ${p0.x} ${p0.y} A ${RING_R} ${RING_R} 0 ${large} 1 ${p1.x} ${p1.y}`
+}
+
+function ringPath(from: number, to: number) {
+  const gap = Math.min(1, Math.max(0, RING_TOP_GAP / (RING_R * RING_SWEEP)))
+  const gapStart = (1 - gap) / 2
+  const gapEnd = gapStart + gap
+  return [ringSegment(from, Math.min(to, gapStart)), ringSegment(Math.max(from, gapEnd), to)].filter(Boolean).join(' ')
+}
+
+function MeterRing({ name, color, progress, top, center, compact, checked, label, disabled, onChange }: { name: string; color: string; progress: number; top: string; center: string; compact?: boolean; checked?: boolean; label?: string; disabled?: boolean; onChange?: (value: boolean) => void }) {
+  const degree = center.endsWith('°') && center.length > 1
+  const Tag = label ? 'label' : 'div'
+  const fill = ringPath(0, Math.max(0, Math.min(1, progress)))
+  return <Tag className="tray-meter tray-ring-card">
+    <span className="tray-ring-wrap">
+      <svg className="tray-ring" viewBox="0 0 120 120" aria-hidden="true">
+        <path className="tray-ring-track" d={ringPath(0, 1)} />
+        {fill && <path className="tray-ring-value" d={fill} style={{ color }} />}
+      </svg>
+      <span className="tray-ring-top">{top}</span>
+      <span className={`tray-ring-center${compact ? ' compact' : ''}${degree ? ' degree' : ''}`}>{degree ? center.slice(0, -1) : center}{degree && <small>°</small>}</span>
+      <span className="tray-meter-head">
+        <span className="tray-meter-name">{name}</span>
+        {label && <input type="checkbox" role="switch" aria-label={label} checked={checked} disabled={disabled} onChange={event => onChange?.(event.target.checked)} />}
+      </span>
+    </span>
+  </Tag>
+}
+
 export function HostMetersRow({ meters, metrics, metricsReady, onMetricChange }: { meters: HostMeters; metrics: MenuBarIndicators; metricsReady: boolean; onMetricChange?: (key: keyof MenuBarIndicators, value: boolean) => void }) {
   const fan = useFanConfig()
-  const items = [
-    { key: 'download', name: t('下行'), value: meters.download_ok ? formatMeterRate(meters.download) : '—', checked: metrics.download, label: t('下行速率'), onChange: (value: boolean) => onMetricChange?.('download', value), disabled: !metricsReady },
-    { key: 'cpu', name: 'CPU', value: meters.cpu_ok ? `${Math.round(meters.cpu)}%` : '—', checked: metrics.cpu, label: t('CPU 占用'), onChange: (value: boolean) => onMetricChange?.('cpu', value), disabled: !metricsReady },
-    { key: 'memory', name: t('内存'), value: meters.memory_ok ? `${Math.round(meters.memory)}%` : '—', checked: metrics.memory, label: t('内存占用'), onChange: (value: boolean) => onMetricChange?.('memory', value), disabled: !metricsReady },
-    { key: 'disk', name: t('磁盘'), value: meters.disk_ok ? `${Math.round(meters.disk)}%` : '—', checked: metrics.disk, label: t('磁盘占用'), onChange: (value: boolean) => onMetricChange?.('disk', value), disabled: !metricsReady },
-    { key: 'temperature', name: t('温度'), value: meters.temperature_ok ? `${Math.round(meters.temperature)}°` : '—', checked: metrics.temperature, label: t('CPU 温度'), onChange: (value: boolean) => onMetricChange?.('temperature', value), disabled: !metricsReady },
-    { key: 'fan', name: t('风扇'), value: meters.fan_ok ? `${Math.round(meters.fan_rpm)}` : '—', checked: fan.config.visible, label: t('风扇转速'), onChange: (value: boolean) => void fan.save({ ...fan.config, visible: value }), disabled: fan.busy },
-  ] as const
+  const cpuTemp = meters.temperature_ok ? formatTemp(meters.temperature) : '—'
+  const gpuTemp = formatTemp(meters.gpu_temp)
+  const memoryUsed = meters.memory_used > 0 ? meters.memory_used : meters.memory_ok && meters.memory_total > 0 ? meters.memory_total * meters.memory / 100 : 0
+  const diskUsed = meters.disk_used > 0 ? meters.disk_used : meters.disk_ok && meters.disk_total > 0 ? meters.disk_total * meters.disk / 100 : 0
   return <>
     <div className="tray-rates tray-rates-host" role="group" aria-label={t('菜单栏指标')}>
-      {items.map(item => <label key={item.key} className="tray-meter">
-        <span className="tray-meter-head"><span className="tray-meter-name">{item.name}</span><input type="checkbox" role="switch" aria-label={item.label} checked={item.checked} disabled={item.disabled} onChange={event => item.onChange(event.target.checked)} /></span>
-        <strong>{item.value}</strong>
-      </label>)}
+      <div className="tray-ring-row">
+        <MeterRing name="CPU" color="var(--ring-cpu)" progress={meters.cpu_ok ? meters.cpu / 100 : 0} top={formatPercent(meters.cpu_ok, meters.cpu)} center={cpuTemp} checked={metrics.cpu} label={t('CPU 占用')} disabled={!metricsReady} onChange={value => onMetricChange?.('cpu', value)} />
+        <MeterRing name="GPU" color="var(--ring-gpu)" progress={meters.gpu_ok ? meters.gpu / 100 : 0} top={formatPercent(meters.gpu_ok, meters.gpu)} center={gpuTemp} checked={metrics.gpu} label={t('GPU 占用')} disabled={!metricsReady} onChange={value => onMetricChange?.('gpu', value)} />
+        <MeterRing name={t('内存')} color="var(--ring-ram)" progress={meters.memory_ok ? meters.memory / 100 : 0} top={formatPercent(meters.memory_ok, meters.memory)} center={compactMemory(memoryUsed)} compact checked={metrics.memory} label={t('内存占用')} disabled={!metricsReady} onChange={value => onMetricChange?.('memory', value)} />
+        <MeterRing name={t('磁盘')} color="var(--ring-ssd)" progress={meters.disk_ok ? meters.disk / 100 : 0} top={formatPercent(meters.disk_ok, meters.disk)} center={compactDisk(diskUsed)} compact checked={metrics.disk} label={t('磁盘占用')} disabled={!metricsReady} onChange={value => onMetricChange?.('disk', value)} />
+      </div>
+      <div className="tray-info-bar">
+        <label className="tray-meter tray-info-cell">
+          <svg className="tray-info-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 2v8M3.5 7.5 6 10l2.5-2.5" /></svg>
+          <strong>{meters.download_ok ? formatMeterRate(meters.download) : '—'}</strong>
+          <input type="checkbox" role="switch" aria-label={t('下行速率')} checked={metrics.download} disabled={!metricsReady} onChange={event => onMetricChange?.('download', event.target.checked)} />
+        </label>
+        <label className="tray-meter tray-info-cell">
+          <svg className="tray-info-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 2.5v6.2M4.7 9.4h2.6M6 2.5c.7 0 1.2.5 1.2 1.1v2.2c0 .6-.5 1.1-1.2 1.1s-1.2-.5-1.2-1.1V3.6c0-.6.5-1.1 1.2-1.1Z" /></svg>
+          <strong>{cpuTemp}</strong>
+          <input type="checkbox" role="switch" aria-label={t('CPU 温度')} checked={metrics.temperature} disabled={!metricsReady} onChange={event => onMetricChange?.('temperature', event.target.checked)} />
+        </label>
+        <label className="tray-meter tray-info-cell">
+          <svg className="tray-info-icon tray-fan-icon" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="1.1" /><path d="M6 3.2c1.4 0 2.1.9 2.4 1.6-.8.2-1.5.1-2.4-.4C5.1 3.9 5.2 3.2 6 3.2Zm2.8 2.8c.7.9.4 2.1-.2 2.8-.6-.6-1.1-1.1-.8-2.2.2-1 .8-1.1 1-1.2ZM3.2 6c0-1.4.9-2.1 1.6-2.4.2.8.1 1.5-.4 2.4-.5.9-1.2.8-1.2 0Zm2.8 2.8c-.9.7-2.1.4-2.8-.2.6-.6 1.1-1.1 2.2-.8 1 .2 1.1.8 1.2 1Z" /></svg>
+          <strong>{meters.fan_ok ? `${Math.round(meters.fan_rpm)}` : '—'}</strong>
+          <input type="checkbox" role="switch" aria-label={t('风扇转速')} checked={fan.config.visible} disabled={fan.busy} onChange={event => void fan.save({ ...fan.config, visible: event.target.checked })} />
+        </label>
+      </div>
     </div>
     {fan.error && <p className="tray-error" role="alert">{fan.error}</p>}
   </>
 }
 
-export function TrayActivity({ gateway, onOpen, metrics = defaultMetrics, metricsReady = false, onMetricChange, meters: metersProp, showMeters = true }: { gateway?: string; onOpen: (page: string, options?: { owner?: string; section?: 'active-devices' }) => void; metrics?: MenuBarIndicators; metricsReady?: boolean; onMetricChange?: (key: keyof MenuBarIndicators, value: boolean) => void; meters?: HostMeters; showMeters?: boolean }) {
+export function TrayActivity({ gateway, onOpen, metrics = defaultMetrics, metricsReady = false, onMetricChange, meters: metersProp, showMeters = true, beforeProxy }: { gateway?: string; onOpen: (page: string, options?: { owner?: string; section?: 'active-devices' }) => void; metrics?: MenuBarIndicators; metricsReady?: boolean; onMetricChange?: (key: keyof MenuBarIndicators, value: boolean) => void; meters?: HostMeters; showMeters?: boolean; beforeProxy?: ReactNode }) {
   const [expanded, setExpanded] = useState<string | null>(null)
   const [devicesOpen, setDevicesOpen] = useState(() => trayLayout().devices)
   const [modeBusy, setModeBusy] = useState(false)
@@ -66,14 +168,14 @@ export function TrayActivity({ gateway, onOpen, metrics = defaultMetrics, metric
     setSelectedYear(next.year)
   }
   const { traffic, proxy, history, volume, deviceKeys, trafficFailed, volumeFailed, proxyFailed, applyProxy } = useTrayActivity(gateway, range, periodAt)
-  const [chart, setChart] = useState<'cpu' | 'traffic' | 'fan'>(() => trayLayout().chart)
-  const selectChart = (next: 'cpu' | 'traffic' | 'fan') => { setChart(next); saveTrayLayout({ chart: next }) }
+  const [chart, setChart] = useState<TrayChart>(() => trayLayout().chart)
+  const selectChart = (next: TrayChart) => { setChart(next); saveTrayLayout({ chart: next }) }
   const selectRange = (next: TrayTrafficRange) => {
     setRange(next)
     saveTrayLayout({ trafficRange: next })
     if (next !== range) jumpToNow()
   }
-  const localMeters = useHostMeters(!metersProp && (showMeters || chart === 'cpu' || chart === 'fan'))
+  const localMeters = useHostMeters(!metersProp && (showMeters || chart === 'cpu' || chart === 'gpu' || chart === 'fan'))
   const meters = metersProp ?? localMeters
   const running = gateway === 'running' || gateway === 'degraded'
   const sampled = Boolean(traffic && history.length > 1)
@@ -94,9 +196,8 @@ export function TrayActivity({ gateway, onOpen, metrics = defaultMetrics, metric
   const devices = traffic ? [traffic.gateway_local, ...deviceKeys.flatMap(key => traffic.devices.filter(device => connectionOwnerKey(device) === key))] : []
   const activeDevices = traffic?.devices.filter(device => device.active_connections > 0).length ?? 0
   const connections = traffic ? traffic.gateway_local.active_connections + traffic.totals.active_connections + (traffic.unclassified_connections ?? 0) : 0
-  const cpuSegments = 14
-  const chartTitle = chart === 'cpu' ? '本机状态' : chart === 'fan' ? '风扇调控' : '网络流量'
-  const chartLabel = chart === 'cpu' ? '本机状态' : chart === 'fan' ? '风扇调控' : '所有代理下载流量'
+  const chartTitle = chart === 'cpu' ? '本机状态' : chart === 'gpu' ? 'GPU 状态' : chart === 'fan' ? '风扇调控' : '网络流量'
+  const chartLabel = chart === 'cpu' ? '本机状态' : chart === 'gpu' ? 'GPU 状态' : chart === 'fan' ? '风扇调控' : '所有代理下载流量'
   const volumeCaption = volumeCaptionFor(gateway, running, volumeFailed, volumeReady, range)
   const currentLabel = range === 'minute' ? '本小时' : range === 'day' ? '当月' : range === 'month' ? '当年' : '当日'
   const periodTotal = volumeReady ? volume!.total : 0
@@ -108,26 +209,31 @@ export function TrayActivity({ gateway, onOpen, metrics = defaultMetrics, metric
         <span>{t(chartTitle)}</span>
         <div className="tray-mode-switch tray-chart-switch" role="group" aria-label={t('图表内容')}>
           <button type="button" aria-pressed={chart === 'cpu'} onClick={() => selectChart('cpu')}>CPU</button>
+          <button type="button" aria-pressed={chart === 'gpu'} onClick={() => selectChart('gpu')}>GPU</button>
           <button type="button" aria-pressed={chart === 'traffic'} onClick={() => selectChart('traffic')}>{t('流量')}</button>
           <button type="button" aria-pressed={chart === 'fan'} onClick={() => selectChart('fan')}>{t('风扇')}</button>
         </div>
       </div>
       {chart === 'fan' ? <FanCurve meters={meters} /> : chart === 'cpu' ? <div className="tray-cpu">
-        <div className="cpu-bars" role="img" aria-label={t('每个核的当前占用')}>
-          {meters.cores.map((value, index) => {
-            const lit = Math.round(Math.min(100, Math.max(0, value)) / 100 * cpuSegments)
-            const temp = meters.core_temps[index]
-            const tempLabel = typeof temp === 'number' && temp > 0 ? `${Math.round(temp)}°` : ''
-            return <div className="cpu-bar" key={index} title={`${index + 1} · ${Math.round(value)}%${tempLabel ? ` · ${Math.round(temp)}°C` : ''}`}>
-              <div className="cpu-segs">{Array.from({ length: cpuSegments }, (_, segment) => <span key={segment} className={segment < lit ? 'cpu-seg on' : 'cpu-seg'} />)}</div>
-              {tempLabel && <span className="cpu-temp">{tempLabel}</span>}
-            </div>
-          })}
-        </div>
+        <MeterBars items={meters.cores.map((value, index) => ({ value, temp: meters.core_temps[index] }))} label={t('每个核的当前占用')} />
         {meters.cores.length === 0 && <p className="tray-caption" role="status">{t('正在采样 CPU…')}</p>}
         {(meters.power_temp > 0 || meters.gpu_temp > 0 || meters.perf_temp > 0) && <div className="cpu-groups">
           {([[t('供电'), meters.power_temp], ['GPU', meters.gpu_temp], ['CPU', meters.perf_temp]] as const).map(([name, value]) => <span key={name}>{name}<b>{value > 0 ? `${Math.round(value)}°` : '—'}</b></span>)}
         </div>}
+      </div> : chart === 'gpu' ? <div className="tray-cpu">
+        <MeterBars
+          items={[
+            ...(meters.gpu_ok ? [
+              { name: 'GPU', value: meters.gpu, temp: meters.gpu_temp },
+              { name: t('渲染'), value: meters.gpu_renderer },
+              { name: t('几何'), value: meters.gpu_tiler },
+            ] : []),
+            ...(meters.gpu_memory_ok ? [{ name: t('显存'), value: meters.gpu_memory }] : []),
+            ...(meters.npu_ok ? [{ name: 'NPU', value: meters.npu }] : []),
+          ]}
+          label={t('加速器占用')}
+        />
+        {!meters.gpu_ok && !meters.npu_ok && <p className="tray-caption" role="status">{t('正在采样 GPU…')}</p>}
       </div> : <>
       <div className="tray-traffic-reveal" aria-hidden={false}><div className="tray-detail-inner"><div className="tray-rates">
         <div><span><i className="download-key" />{t('下载')}</span><strong>{sampled ? formatRate(traffic!.gateway_rates.download) : '—'}</strong></div>
@@ -159,17 +265,18 @@ export function TrayActivity({ gateway, onOpen, metrics = defaultMetrics, metric
       </div>
       </>}
     </section>
-    <div className="tray-routing-group">
-      <div className="tray-routing-header">
-        <span>{t('代理')}{!proxy && <small>{t(proxyFailed ? '暂不可用' : '正在读取…')}</small>}</span>
-        <div className="tray-mode-switch" role="group" aria-label={t('代理')}>
-          <button type="button" aria-pressed={proxy ? proxy.enabled : false} disabled={!proxy || modeBusy} onClick={() => void setProxy(true)}>{t('开启')}</button>
-          <button type="button" aria-pressed={proxy ? !proxy.enabled : false} disabled={!proxy || modeBusy} onClick={() => void setProxy(false)}>{t('关闭')}</button>
-        </div>
+    {beforeProxy}
+    <div className={`tray-action-card${proxy?.enabled ? ' on' : ''}`}>
+      <div className="tray-action-main">
+        <span className="tray-action-icon" aria-hidden="true"><svg viewBox="0 0 18 18"><circle cx="9" cy="9" r="6.2" /><path d="M2.8 9h12.4M9 2.8c2.2 2.2 3.4 4.2 3.4 6.2s-1.2 4-3.4 6.2C6.8 13 5.6 11 5.6 9s1.2-4 3.4-6.2Z" /></svg></span>
+        <span className="tray-action-copy"><strong>{t('代理')}</strong><small>{!proxy ? t(proxyFailed ? '暂不可用' : '正在读取…') : proxy.enabled ? t('已开启') : t('已关闭')}</small></span>
       </div>
-      {modeError && <p className="tray-error" role="alert">{modeError}</p>}
-      <p className="tray-hint tray-proxy-hint">{t('关闭后本机和下游都直连上网，不走梯子。网关保持运行。')}</p>
+      <div className="tray-action-sides" role="group" aria-label={t('代理')}>
+        <button type="button" className="tray-action-side" disabled={!proxy || modeBusy || proxy.enabled} aria-pressed={proxy ? proxy.enabled : false} onClick={() => void setProxy(true)}>{t('开启')}</button>
+        <button type="button" className="tray-action-side" disabled={!proxy || modeBusy || !proxy.enabled} aria-pressed={proxy ? !proxy.enabled : false} onClick={() => void setProxy(false)}>{t('关闭')}</button>
+      </div>
     </div>
+    {modeError && <p className="tray-error" role="alert">{modeError}</p>}
     <section className={`tray-devices ${devicesOpen ? 'expanded' : ''}`} aria-label={t('活跃设备')}>
       <div className="tray-section-heading">
         <button type="button" className="tray-network-toggle" aria-expanded={devicesOpen} aria-controls="tray-device-list" onClick={toggleDevices}><h2>{t('活跃设备')}</h2><span className="tray-caption">{t(devicesOpen ? '收起详情' : '查看详情')} <svg className="tray-disclosure" viewBox="0 0 12 12" aria-hidden="true"><path d="m4 2 4 4-4 4" /></svg></span></button>

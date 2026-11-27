@@ -37,7 +37,7 @@ beforeEach(async () => {
  await prepareLanguage('en'); activateLanguage('en')
  vi.useFakeTimers()
  vi.mocked(desktopAction).mockImplementation(async action => {
-  if (action === 'host-meters') return { download: 12_000_000, download_ok: true, cpu: 18, cpu_ok: true, memory: 27, memory_ok: true, disk: 41, disk_ok: true, temperature: 56, temperature_ok: true, fan_rpm: 1200, fan_ok: true, fan_visible: true, fan_min: 1000, fan_max: 4900, cores: [10, 40, 80], core_temps: [41.2, 55.6, 60.4], power_temp: 54.2, gpu_temp: 43.4, perf_temp: 44.1 }
+  if (action === 'host-meters') return { download: 12_000_000, download_ok: true, cpu: 18, cpu_ok: true, memory: 27, memory_ok: true, disk: 41, disk_ok: true, temperature: 56, temperature_ok: true, fan_rpm: 1200, fan_ok: true, fan_visible: true, fan_min: 1000, fan_max: 4900, cores: [10, 40, 80], core_temps: [41.2, 55.6, 60.4], power_temp: 54.2, gpu_temp: 43.4, perf_temp: 44.1, gpu: 8, gpu_ok: true, gpu_renderer: 6, gpu_tiler: 3, gpu_memory: 29, gpu_memory_ok: true, npu: 0, npu_ok: true, memory_used: 4.5 * 1_073_741_824, memory_total: 16 * 1_073_741_824, disk_used: 205_000_000_000, disk_total: 500_000_000_000 }
   return { traffic: { ...fixture, sampled_at: new Date().toISOString() }, failed: false, history: [
    { time: Date.now() - 2000, ...fixture.gateway_rates }, { time: Date.now(), ...fixture.gateway_rates },
   ] }
@@ -67,7 +67,7 @@ it('shows live rates, counts active downstream devices, and expands details befo
  fireEvent.click(screen.getByRole('button', { name: /View all/ }))
  expect(open).toHaveBeenCalledWith('dashboard', { section: 'active-devices' })
  open.mockClear()
- expect(screen.getByText('When off, this Mac and LAN devices browse the internet without the proxy. The gateway stays running.')).toBeTruthy()
+ expect(screen.getByText('Enabled')).toBeTruthy()
  fireEvent.click(screen.getByRole('button', { name: 'Device details: Apple TV' }))
  expect(open).not.toHaveBeenCalled()
  fireEvent.click(screen.getByRole('button', { name: /connections for Apple TV/ }))
@@ -75,7 +75,7 @@ it('shows live rates, counts active downstream devices, and expands details befo
  expect(document.body.textContent).not.toMatch(/[\u3400-\u9fff]/)
 })
 
-it('switches the chart between CPU status and network traffic', async () => {
+it('switches the chart between CPU, GPU, and network traffic', async () => {
  const open = vi.fn()
  await act(async () => { render(<TrayActivity gateway="running" onOpen={open} />) })
  const traffic = screen.getByRole('button', { name: 'Traffic' }) as HTMLButtonElement
@@ -85,11 +85,20 @@ it('switches the chart between CPU status and network traffic', async () => {
  expect(screen.getByText('18%')).toBeTruthy()
  expect(screen.getByText('27%')).toBeTruthy()
  expect(screen.getByText('41%')).toBeTruthy()
+ expect(screen.getByText('8%')).toBeTruthy()
+ expect(screen.getByText('4.5GB')).toBeTruthy()
+ expect(screen.getByText('205GB')).toBeTruthy()
  expect(screen.getByText('12M')).toBeTruthy()
  expect(screen.getByText('Disk')).toBeTruthy()
  expect(screen.getByRole('switch', { name: 'CPU usage' })).toBeTruthy()
+ expect(screen.getByRole('switch', { name: 'GPU usage' })).toBeTruthy()
  expect(screen.getByRole('switch', { name: 'CPU temperature' })).toBeTruthy()
- expect(document.querySelectorAll('.tray-meter')).toHaveLength(6)
+ expect(screen.getByRole('switch', { name: 'Memory usage' })).toBeTruthy()
+ expect(screen.getByRole('switch', { name: 'Disk usage' })).toBeTruthy()
+ expect(screen.getByRole('switch', { name: 'Download rate' })).toBeTruthy()
+ expect(screen.getByRole('switch', { name: 'Fan speed' })).toBeTruthy()
+ expect(document.querySelectorAll('.tray-ring-card')).toHaveLength(4)
+ expect(document.querySelectorAll('.tray-info-cell')).toHaveLength(3)
  expect(screen.getByRole('img', { name: 'Current usage of each core' })).toBeTruthy()
  expect(document.querySelectorAll('.cpu-bar')).toHaveLength(3)
  expect(screen.queryByText(/Current usage of each core ·/)).toBeNull()
@@ -98,6 +107,11 @@ it('switches the chart between CPU status and network traffic', async () => {
  expect(screen.getByText('60°')).toBeTruthy()
  expect(document.querySelector('.cpu-groups')?.textContent).toBe('Power54°GPU43°CPU44°')
  expect(screen.queryByText('12 MB/s')).toBeNull()
+ await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'GPU' })) })
+ expect(screen.getByRole('img', { name: 'Accelerator usage' })).toBeTruthy()
+ expect(document.querySelectorAll('.cpu-bar')).toHaveLength(5)
+ expect(document.querySelector('.cpu-bars')?.textContent).toBe('GPURenderTilerVRAMNPU')
+ expect(document.querySelector('.cpu-groups')).toBeNull()
  await act(async () => { fireEvent.click(traffic) })
  expect(screen.getByText('12 MB/s')).toBeTruthy()
  expect(screen.getByRole('button', { name: 'Hour' }).getAttribute('aria-pressed')).toBe('true')
@@ -124,16 +138,17 @@ it('turns the proxy on and off for this Mac and LAN devices without opening the 
  await act(async () => { render(<TrayActivity gateway="running" onOpen={open} />) })
  const on = screen.getByRole('button', { name: 'On' }) as HTMLButtonElement
  const off = screen.getByRole('button', { name: 'Off' }) as HTMLButtonElement
+ expect(on.disabled).toBe(true)
+ expect(off.disabled).toBe(false)
  expect(on.getAttribute('aria-pressed')).toBe('true')
- expect(off.getAttribute('aria-pressed')).toBe('false')
  await act(async () => { fireEvent.click(off) })
  expect(api.setProxyEnabled).toHaveBeenCalledWith(false)
- expect(off.getAttribute('aria-pressed')).toBe('true')
- expect(on.getAttribute('aria-pressed')).toBe('false')
+ expect((screen.getByRole('button', { name: 'Off' }) as HTMLButtonElement).disabled).toBe(true)
+ expect((screen.getByRole('button', { name: 'On' }) as HTMLButtonElement).disabled).toBe(false)
  expect(open).not.toHaveBeenCalled()
- await act(async () => { fireEvent.click(on) })
+ await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'On' })) })
  expect(api.setProxyEnabled).toHaveBeenCalledWith(true)
- expect(on.getAttribute('aria-pressed')).toBe('true')
+ expect((screen.getByRole('button', { name: 'On' }) as HTMLButtonElement).disabled).toBe(true)
 })
 
 it('pauses renderer reads but displays retained native history immediately on reopening', async () => {
@@ -169,7 +184,7 @@ it('renders cached traffic without waiting for a stalled proxy request', async (
  expect(screen.getByText('12 MB/s')).toBeTruthy()
  expect(screen.getByText('Loading…')).toBeTruthy()
  await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
- expect(desktopAction).toHaveBeenCalledTimes(6)
+  expect(desktopAction).toHaveBeenCalledTimes(4)
  expect(api.proxyEnabled).toHaveBeenCalledOnce()
 })
 

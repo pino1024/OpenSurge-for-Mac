@@ -19,7 +19,7 @@ beforeEach(async () => {
  await prepareLanguage('en'); activateLanguage('en')
  vi.mocked(isDesktop).mockReturnValue(false)
  vi.mocked(desktopAction).mockImplementation(async () => fixture)
- vi.mocked(api.setUIPreferences).mockImplementation(async value => ({ schema_version: 1, language: 'en', menu_bar: { download: true, cpu: true, memory: true, disk: true, temperature: true, ...value.menu_bar } }))
+ vi.mocked(api.setUIPreferences).mockImplementation(async value => ({ schema_version: 1, language: 'en', menu_bar: { download: true, cpu: true, gpu: true, memory: true, disk: true, temperature: true, ...value.menu_bar } }))
  vi.mocked(api.gateway).mockImplementation(async action => ({ id: `op-${action}`, kind: action, state: 'running' }))
  vi.mocked(api.setLocalRouting).mockResolvedValue({ mode: 'rule', udp_behavior: 'rules', consistent: true, new_connections_only: true } as never)
  vi.mocked(api.refreshLocalConnections).mockResolvedValue({ matched_connections: 0, closed_connections: 0 } as never)
@@ -41,6 +41,8 @@ it('marks incomplete device observations without hiding the gateway status', asy
 it('opens a separate native menu without mounting its content in the overview', async () => {
  vi.mocked(isDesktop).mockReturnValue(true)
  render(<TrayApp />)
+ expect(screen.queryByRole('button', { name: /Open OpenSurge/ })).toBeNull()
+ expect(screen.queryByRole('button', { name: /Network status/ })).toBeNull()
  const trigger = screen.getByRole('button', { name: 'More actions' })
  await userEvent.click(trigger)
  expect(desktopAction).toHaveBeenCalledWith('toggle-tray-menu')
@@ -56,7 +58,7 @@ it('shares action eligibility and native confirmation in the standalone menu', a
  vi.mocked(desktopAction).mockResolvedValue({ ...fixture, can_quit: false, service_actions: true })
  render(<TrayMenuApp />)
  await screen.findByRole('dialog', { name: 'More actions' })
- expect(screen.queryByRole('button', { name: /Open OpenSurge/ })).toBeNull()
+ expect(screen.getByRole('button', { name: /Open OpenSurge/ })).toBeTruthy()
  expect((screen.getByRole('button', { name: 'Quit OpenSurge…' }) as HTMLButtonElement).disabled).toBe(true)
  await userEvent.click(screen.getByRole('button', { name: 'Quit Desktop App Only…' }))
  expect(desktopAction).toHaveBeenCalledWith('quit', { full: false })
@@ -131,6 +133,7 @@ it('opens the browser through a native grant action and makes failures retryable
 it('opens the existing main window and copies a credential-free diagnostic summary', async () => {
  render(<TrayApp />)
  await waitFor(() => expect(document.querySelector('.tray-indicator')?.getAttribute('title')).toBe('192.0.2.10'))
+ await userEvent.click(screen.getByLabelText('More actions'))
  await userEvent.click(screen.getByRole('button', { name: /Open OpenSurge/ }))
  expect(desktopAction).toHaveBeenCalledWith('show-main', { page: 'dashboard' })
  await userEvent.click(screen.getByRole('button', { name: /Active devices/ }))
@@ -145,6 +148,7 @@ it('opens the existing main window and copies a credential-free diagnostic summa
 it('keeps network details out of keyboard navigation until the disclosure opens', async () => {
  render(<TrayApp />)
  await waitFor(() => expect(document.querySelector('.tray-indicator')?.getAttribute('title')).toBe('192.0.2.10'))
+ await userEvent.click(screen.getByLabelText('More actions'))
  const disclosure = screen.getByRole('button', { name: /Network status/ })
  expect(disclosure.getAttribute('aria-expanded')).toBe('false')
  expect(screen.queryByRole('button', { name: /View network settings/i })).toBeNull()
@@ -200,7 +204,7 @@ it('toggles menu bar meters from the host status switches', async () => {
  const cpu = screen.getByRole('switch', { name: 'CPU usage' }) as HTMLInputElement
  expect(cpu.checked).toBe(true)
  await userEvent.click(cpu)
- await waitFor(() => expect(api.setUIPreferences).toHaveBeenCalledWith({ menu_bar: { download: true, cpu: false, memory: true, disk: true, temperature: true } }))
+ await waitFor(() => expect(api.setUIPreferences).toHaveBeenCalledWith({ menu_bar: { download: true, cpu: false, gpu: true, memory: true, disk: true, temperature: true } }))
  expect(desktopAction).toHaveBeenCalledWith('menubar-status', { refresh: true })
 })
 
@@ -288,4 +292,39 @@ it('hides the fan speed and turns the curve off from the chart', async () => {
  await userEvent.click(screen.getByRole('switch', { name: 'Use fan curve' }))
  await waitFor(() => expect(desktopAction).toHaveBeenCalledWith('fan-control', { fan_visible: false, fan_enabled: false, fan_points: points }))
  expect(api.setUIPreferences).not.toHaveBeenCalled()
+})
+
+it('hides display layout shortcuts outside the desktop host', async () => {
+ render(<TrayApp />)
+ await waitFor(() => expect(document.querySelector('.tray-indicator')?.getAttribute('title')).toBe('192.0.2.10'))
+ expect(screen.queryByRole('button', { name: 'Save layout' })).toBeNull()
+ expect(screen.queryByRole('button', { name: 'Restore layout' })).toBeNull()
+})
+
+it('saves and restores the dual-display layout from shortcut buttons', async () => {
+ vi.mocked(isDesktop).mockReturnValue(true)
+ let configured = true
+ let matched = false
+ vi.mocked(desktopAction).mockImplementation(async (action, body) => {
+  if (action === 'display-restore') {
+   const requested = (body as { action?: string } | undefined)?.action
+   if (requested === 'snapshot') { configured = true; matched = true }
+   if (requested === 'restore') matched = true
+   return { enabled: configured, configured, matched, display_count: 2, needed: matched ? 'none' : configured ? 'restore' : 'snapshot', summary: 'Odyssey G5 180Hz · Odyssey G81SF 120Hz', saved_summary: configured ? 'Odyssey G5 180Hz · Odyssey G81SF 120Hz' : '' }
+  }
+  return fixture
+ })
+ render(<TrayApp />)
+ const save = await screen.findByRole('button', { name: 'Save layout' })
+ expect(save.compareDocumentPosition(screen.getByText('Proxy')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+ await waitFor(() => expect(desktopAction).toHaveBeenCalledWith('display-restore', { action: 'status' }))
+ expect((screen.getByRole('button', { name: 'Restore layout' }) as HTMLButtonElement).disabled).toBe(false)
+ await userEvent.click(screen.getByRole('button', { name: 'Restore layout' }))
+ await waitFor(() => expect(desktopAction).toHaveBeenCalledWith('display-restore', { action: 'restore' }))
+ expect(await screen.findByText('Restored the saved dual-display layout')).toBeTruthy()
+ expect((screen.getByRole('button', { name: 'Restore layout' }) as HTMLButtonElement).disabled).toBe(true)
+ await userEvent.click(screen.getByRole('button', { name: 'Save layout' }))
+ await waitFor(() => expect(desktopAction).toHaveBeenCalledWith('display-restore', { action: 'snapshot' }))
+ expect(await screen.findByText('Saved the current dual-display layout')).toBeTruthy()
+ expect((screen.getByRole('button', { name: 'Restore layout' }) as HTMLButtonElement).disabled).toBe(true)
 })

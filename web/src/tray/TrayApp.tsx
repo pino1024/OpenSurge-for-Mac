@@ -15,12 +15,13 @@ import { saveTrayLayout, trayLayout } from './trayLayout'
 import './tray.css'
 
 const initial: TraySnapshot = { status: null, indicator: 'connecting', sequence: 0, can_quit: false }
-const defaultMenuBarMetrics: MenuBarIndicators = { download: true, cpu: true, memory: true, disk: true, temperature: true }
+const defaultMenuBarMetrics: MenuBarIndicators = { download: true, cpu: true, gpu: true, memory: true, disk: true, temperature: true }
 
 function menuBarMetrics(status: MenuBarStatus | null): MenuBarIndicators {
  return {
   download: status?.ui_preferences.menu_bar?.download ?? defaultMenuBarMetrics.download,
   cpu: status?.ui_preferences.menu_bar?.cpu ?? defaultMenuBarMetrics.cpu,
+  gpu: status?.ui_preferences.menu_bar?.gpu ?? defaultMenuBarMetrics.gpu,
   memory: status?.ui_preferences.menu_bar?.memory ?? defaultMenuBarMetrics.memory,
   disk: status?.ui_preferences.menu_bar?.disk ?? defaultMenuBarMetrics.disk,
   temperature: status?.ui_preferences.menu_bar?.temperature ?? defaultMenuBarMetrics.temperature,
@@ -73,6 +74,9 @@ export function TrayApp({ menuOnly = false }: { menuOnly?: boolean } = {}) {
  const [error, setError] = useState('')
  const [copied, setCopied] = useState(false)
  const [sleepBusy, setSleepBusy] = useState(false)
+ const [displayBusy, setDisplayBusy] = useState<'snapshot' | 'restore' | ''>('')
+ const [displayNotice, setDisplayNotice] = useState('')
+ const [displayStatus, setDisplayStatus] = useState<DisplayRestoreStatus | null>(null)
  const [metricsOverride, setMetricsOverride] = useState<MenuBarIndicators | null>(null)
  const metricsBusy = useRef(false)
  const [refreshing, setRefreshing] = useState(false)
@@ -114,9 +118,17 @@ export function TrayApp({ menuOnly = false }: { menuOnly?: boolean } = {}) {
  }, [])
  useEffect(() => {
   active.current = true
-  const stop = watchVisibleRefresh(refresh, 1000)
+  const stop = watchVisibleRefresh(refresh, 2000)
   return () => { active.current = false; stop() }
  }, [refresh])
+ useEffect(() => {
+  if (!isDesktop()) return
+  let cancelled = false
+  void desktopAction<DisplayRestoreStatus>('display-restore', { action: 'status' }).then(next => {
+   if (!cancelled && active.current) setDisplayStatus(next)
+  }).catch(() => {})
+  return () => { cancelled = true }
+ }, [])
 
  const run = async (action: () => Promise<unknown>) => {
   setError('')
@@ -147,6 +159,7 @@ export function TrayApp({ menuOnly = false }: { menuOnly?: boolean } = {}) {
    setMetricsOverride({
     download: saved.menu_bar?.download ?? next.download,
     cpu: saved.menu_bar?.cpu ?? next.cpu,
+    gpu: saved.menu_bar?.gpu ?? next.gpu,
     memory: saved.menu_bar?.memory ?? next.memory,
     disk: saved.menu_bar?.disk ?? next.disk,
     temperature: saved.menu_bar?.temperature ?? next.temperature,
@@ -178,6 +191,27 @@ export function TrayApp({ menuOnly = false }: { menuOnly?: boolean } = {}) {
    if (active.current) setGatewayBusy(false)
   }
  }
+ const runDisplay = async (action: 'snapshot' | 'restore') => {
+  if (displayBusy) return
+  const previous = displayStatus
+  setDisplayBusy(action)
+  setDisplayNotice('')
+  setError('')
+  setDisplayStatus(current => current ? { ...current, configured: true, matched: true, needed: 'none' } : current)
+  try {
+   const next = await desktopAction<DisplayRestoreStatus>('display-restore', { action })
+   if (!active.current) return
+   setDisplayStatus(next)
+   setDisplayNotice(action === 'snapshot' ? t('已保存当前双屏布局') : t('已恢复保存的双屏布局'))
+  } catch (cause) {
+   if (active.current) {
+    setDisplayStatus(previous)
+    setError(cause instanceof Error ? cause.message : String(cause))
+   }
+  } finally {
+   if (active.current) setDisplayBusy('')
+  }
+ }
  const changeSleep = async (enabled: boolean) => {
   if (sleepPending.current) return
   sleepPending.current = true
@@ -207,11 +241,38 @@ export function TrayApp({ menuOnly = false }: { menuOnly?: boolean } = {}) {
  const bypass = bypassControl(snapshot.indicator, status?.topology)
  const meters = useHostMeters(true)
  const metrics = metricsOverride ?? menuBarMetrics(status)
+ const displayDetail = displayBusy === 'snapshot' ? t('正在保存布局…')
+  : displayBusy === 'restore' ? t('正在恢复布局…')
+  : displayNotice || displayStatus?.error
+  || (!displayStatus?.configured ? t('尚未保存')
+    : !displayStatus.matched ? t('已偏移')
+      : displayStatus.saved_summary || t('唤醒后自动恢复'))
+ const displayControls = isDesktop() ? <div className={`tray-action-card${displayStatus?.configured ? ' configured' : ''}${displayStatus?.matched ? ' matched' : ''}`}>
+  <div className="tray-action-main" title={displayDetail}>
+   <span className="tray-action-icon" aria-hidden="true"><svg viewBox="0 0 18 18"><rect x="1.2" y="3.2" width="9.2" height="7.2" rx="1.4" /><rect x="7.6" y="7.2" width="9.2" height="7.2" rx="1.4" /></svg></span>
+   <span className="tray-action-copy"><strong>{t('双屏布局')}</strong><small>{displayDetail}</small></span>
+  </div>
+  <div className="tray-action-sides">
+   <button type="button" className="tray-action-side" disabled={Boolean(displayBusy)} aria-label={t('保存布局')} title={t('记住当前双屏排列、分辨率和刷新率，唤醒后自动恢复。')} onClick={() => void runDisplay('snapshot')}>{t(displayBusy === 'snapshot' ? '保存中' : '保存')}</button>
+   <button type="button" className="tray-action-side" disabled={Boolean(displayBusy) || !displayStatus?.configured || displayStatus.matched} aria-label={t('恢复布局')} title={t(!displayStatus?.configured ? '还没有保存过布局，请先保存当前布局' : displayStatus.matched ? '当前已是保存的布局' : '按已保存的排列、分辨率和刷新率恢复双屏。')} onClick={() => void runDisplay('restore')}>{t(displayBusy === 'restore' ? '恢复中' : '还原')}</button>
+  </div>
+ </div> : undefined
  const menu = <div className="tray-more-panel">
   <div className="tray-more-content">
    <button className="tray-browser" disabled={browserBusy} onClick={() => void openBrowser()}>{t(browserBusy ? '正在打开浏览器…' : '在浏览器中打开')}</button>
+   <button className="primary" onClick={() => show('dashboard')}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 3H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2V9M9 2h5v5M7 9l7-7" /></svg>{t('打开 OpenSurge 面板')}</button>
    {browserError && <p role="alert" className="tray-error">{browserError}</p>}
    <div className="tray-row"><button onClick={() => void run(async () => { await copyText(diagnosticSummary(status)); setCopied(true) })}>{t(copied ? '已复制' : '复制诊断摘要')}</button><button disabled={refreshing} aria-label={t('刷新状态')} onClick={() => { setRefreshing(true); void refresh(true).finally(() => setRefreshing(false)) }}>{t(refreshing ? '正在刷新…' : '刷新')}</button></div>
+   <section className={`tray-network ${networkExpanded ? 'expanded' : ''}`}>
+    <button type="button" className="tray-network-toggle" aria-expanded={networkExpanded} aria-controls="tray-network-details" onClick={toggleNetwork}><span>{t('网络状态')}</span><span className="tray-caption">{t(networkExpanded ? '收起详情' : '查看详情')} <svg className="tray-disclosure" viewBox="0 0 12 12" aria-hidden="true"><path d="m4 2 4 4-4 4" /></svg></span></button>
+    <div className="tray-network-reveal" id="tray-network-details" aria-hidden={!networkExpanded} inert={!networkExpanded}>
+     <div className="tray-network-inner">
+      {status ? <dl className="tray-status">{rows.map(([name, value]) => <div key={name}><dt>{name}</dt><dd title={value}>{value}</dd></div>)}</dl> : <p className="tray-hint">{t('状态暂不可用。后台连接恢复后会自动更新。')}</p>}
+      {status?.recovery_required && status.recovery_stage === 'prepared' && <p className="tray-hint">{t('恢复资料已准备；尚未改动网络')}</p>}
+      <button className="tray-text-button" onClick={() => show('network')}>{t('查看网络设置')} ›</button>
+     </div>
+    </div>
+   </section>
    <TrayUtilities canUninstall={snapshot.can_uninstall === true} />
    {menuOnly && error && <p role="alert" className="tray-error">{error}</p>}
    <p className="tray-caption">{releaseDisplayVersion(import.meta.env.VITE_OPENSURGE_RELEASE_TAG)}</p>
@@ -245,17 +306,7 @@ export function TrayApp({ menuOnly = false }: { menuOnly?: boolean } = {}) {
    {!status && <section className="tray-notice" role="status"><p>{t(snapshot.indicator === 'connecting' ? '正在连接后台服务…' : '状态暂不可用。后台连接恢复后会自动更新。')}</p>{snapshot.service_actions && <button disabled={serviceBusy} onClick={() => void serviceAction('reconnect')}>{t('重新连接后台服务')}</button>}</section>}
    {status?.drift && !transitioning && <p className="tray-inline-warning">{t(status.gateway === 'stopped' ? '配置将在下次启动时应用' : '有配置待应用，当前仍使用原配置')}</p>}
    {status?.presentation?.diagnosis_warning && <p className="tray-inline-warning">{t('上次诊断有待检查项')} <button className="tray-text-button" onClick={() => show('diagnostics')}>{t('查看诊断')}</button></p>}
-   <TrayActivity gateway={status?.gateway} onOpen={show} meters={meters} showMeters={false} />
-   <section className={`tray-network ${networkExpanded ? 'expanded' : ''}`}>
-    <button type="button" className="tray-network-toggle" aria-expanded={networkExpanded} aria-controls="tray-network-details" onClick={toggleNetwork}><span>{t('网络状态')}</span><span className="tray-caption">{t(networkExpanded ? '收起详情' : '查看详情')} <svg className="tray-disclosure" viewBox="0 0 12 12" aria-hidden="true"><path d="m4 2 4 4-4 4" /></svg></span></button>
-    <div className="tray-network-reveal" id="tray-network-details" aria-hidden={!networkExpanded} inert={!networkExpanded}>
-     <div className="tray-network-inner">
-      {status ? <dl className="tray-status">{rows.map(([name, value]) => <div key={name}><dt>{name}</dt><dd title={value}>{value}</dd></div>)}</dl> : <p className="tray-hint">{t('状态暂不可用。后台连接恢复后会自动更新。')}</p>}
-      {status?.recovery_required && status.recovery_stage === 'prepared' && <p className="tray-hint">{t('恢复资料已准备；尚未改动网络')}</p>}
-      <button className="tray-text-button" onClick={() => show('network')}>{t('查看网络设置')} ›</button>
-     </div>
-    </div>
-   </section>
+   <TrayActivity gateway={status?.gateway} onOpen={show} meters={meters} showMeters={false} beforeProxy={displayControls} />
    {snapshot.notebook === true && <section className="tray-preferences">
     <label><span>{t('合盖保持运行')}<small>{t('默认关闭 · 本次运行有效')}</small></span><input type="checkbox" role="switch" aria-label={t('合盖保持运行')} checked={status?.sleep_prevention.active ?? false} disabled={!status || sleepBusy} onChange={event => void changeSleep(event.target.checked)} /></label>
     {status?.sleep_prevention.active && <p className="tray-notice warning">{t('合盖后仍会运行，请注意耗电与散热，不要放入不通风的包内。')}</p>}
@@ -263,8 +314,18 @@ export function TrayApp({ menuOnly = false }: { menuOnly?: boolean } = {}) {
    </section>}
    {error && <p role="alert" className="tray-error">{error}</p>}
   </div>
-  <footer className="tray-footer"><button className="primary" onClick={() => show('dashboard')}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 3H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2V9M9 2h5v5M7 9l7-7" /></svg>{t('打开 OpenSurge 面板')}</button></footer>
  </main>
+}
+
+type DisplayRestoreStatus = {
+ enabled: boolean
+ configured: boolean
+ matched: boolean
+ display_count: number
+ needed: string
+ summary: string
+ saved_summary?: string
+ error?: string
 }
 
 export function headerIndicator(indicator: string, topology?: string, lanIP?: string, detail?: string): { label: string; title: string } {

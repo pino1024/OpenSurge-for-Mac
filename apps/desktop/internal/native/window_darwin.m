@@ -17,6 +17,7 @@
 #include <sys/socket.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
+#include <dlfcn.h>
 
 static const char guardKey;
 
@@ -687,8 +688,7 @@ static int openSurgeDiskAccIndex(OpenSurgeDiskAcc *acc, int n, const char *whole
     return -1;
 }
 
-int openSurgeHostDisk(double *percent) {
-    if (percent == NULL) return 0;
+static int openSurgeHostDiskUsage(uint64_t *usedOut, uint64_t *totalOut) {
     DASessionRef session = DASessionCreate(kCFAllocatorDefault);
     OpenSurgeDiskAcc acc[8] = {{0}};
     int accN = 0;
@@ -736,9 +736,254 @@ int openSurgeHostDisk(double *percent) {
         total = (uint64_t)root.f_blocks * bsize;
         used = ((uint64_t)root.f_blocks - (uint64_t)root.f_bfree) * bsize;
     }
+    if (usedOut) *usedOut = used;
+    if (totalOut) *totalOut = total;
+    return total > 0;
+}
+
+int openSurgeHostDisk(double *percent) {
+    if (percent == NULL) return 0;
+    uint64_t used = 0, total = 0;
+    if (!openSurgeHostDiskUsage(&used, &total)) return 0;
     *percent = 100.0 * (double)used / (double)total;
     if (*percent < 0) *percent = 0;
     if (*percent > 100) *percent = 100;
+    return 1;
+}
+
+int openSurgeHostDiskBytes(unsigned long long *used, unsigned long long *total) {
+    if (used == NULL || total == NULL) return 0;
+    uint64_t usedBytes = 0, totalBytes = 0;
+    if (!openSurgeHostDiskUsage(&usedBytes, &totalBytes)) return 0;
+    *used = usedBytes;
+    *total = totalBytes;
+    return 1;
+}
+
+int openSurgeHostMemoryTotal(unsigned long long *total) {
+    if (total == NULL) return 0;
+    uint64_t value = 0;
+    size_t len = sizeof(value);
+    if (sysctlbyname("hw.memsize", &value, &len, NULL, 0) != 0 || value == 0) return 0;
+    *total = value;
+    return 1;
+}
+
+static double openSurgeGPUPercent(NSDictionary *stats, NSArray<NSString *> *keys) {
+    for (NSString *key in keys) {
+        id value = stats[key];
+        if (![value isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()) continue;
+        double usage = [(NSNumber *)value doubleValue];
+        if (usage >= 0 && usage <= 100) return usage;
+    }
+    return -1;
+}
+
+static int openSurgeGPUCoreCount(io_object_t service) {
+    id count = (__bridge_transfer id)IORegistryEntryCreateCFProperty(service, CFSTR("gpu-core-count"), kCFAllocatorDefault, 0);
+    if ([count isKindOfClass:NSNumber.class]) {
+        int n = [(NSNumber *)count intValue];
+        if (n > 0 && n <= 64) return n;
+    }
+    NSDictionary *config = (__bridge_transfer NSDictionary *)IORegistryEntryCreateCFProperty(service, CFSTR("GPUConfigurationVariable"), kCFAllocatorDefault, 0);
+    id cores = config[@"num_cores"];
+    if ([cores isKindOfClass:NSNumber.class]) {
+        int n = [(NSNumber *)cores intValue];
+        if (n > 0 && n <= 64) return n;
+    }
+    return 0;
+}
+
+static double openSurgeGPUBytes(NSDictionary *stats, NSString *key) {
+    id value = stats[key];
+    if (![value isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()) return -1;
+    double bytes = [(NSNumber *)value doubleValue];
+    return bytes >= 0 ? bytes : -1;
+}
+
+int openSurgeHostGPUInfo(double *device, double *renderer, double *tiler, int *cores, double *memUsed, double *memAlloc) {
+    if (device == NULL) return 0;
+    io_iterator_t iterator = 0;
+    if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &iterator) != KERN_SUCCESS) return 0;
+    double best = -1, bestRenderer = -1, bestTiler = -1, bestMemUsed = -1, bestMemAlloc = -1;
+    int bestCores = 0;
+    io_object_t service;
+    while ((service = IOIteratorNext(iterator)) != 0) {
+        @autoreleasepool {
+            id online = (__bridge_transfer id)IORegistryEntryCreateCFProperty(service, CFSTR("IOAcceleratorOnline"), kCFAllocatorDefault, 0);
+            BOOL isOnline = YES;
+            if ([online isKindOfClass:NSNumber.class]) isOnline = [(NSNumber *)online boolValue];
+            if (isOnline) {
+                NSDictionary *stats = (__bridge_transfer NSDictionary *)IORegistryEntryCreateCFProperty(service, CFSTR("PerformanceStatistics"), kCFAllocatorDefault, 0);
+                double usage = openSurgeGPUPercent(stats, @[@"Device Utilization %", @"GPU Activity(%)"]);
+                if (usage >= 0 && usage > best) {
+                    best = usage;
+                    bestRenderer = openSurgeGPUPercent(stats, @[@"Renderer Utilization %"]);
+                    bestTiler = openSurgeGPUPercent(stats, @[@"Tiler Utilization %"]);
+                    bestMemUsed = openSurgeGPUBytes(stats, @"In use system memory");
+                    bestMemAlloc = openSurgeGPUBytes(stats, @"Alloc system memory");
+                    bestCores = openSurgeGPUCoreCount(service);
+                }
+            }
+        }
+        IOObjectRelease(service);
+    }
+    IOObjectRelease(iterator);
+    if (best < 0) return 0;
+    *device = best;
+    if (renderer) *renderer = bestRenderer >= 0 ? bestRenderer : 0;
+    if (tiler) *tiler = bestTiler >= 0 ? bestTiler : 0;
+    if (cores) *cores = bestCores;
+    if (memUsed) *memUsed = bestMemUsed >= 0 ? bestMemUsed : 0;
+    if (memAlloc) *memAlloc = bestMemAlloc >= 0 ? bestMemAlloc : 0;
+    return 1;
+}
+
+int openSurgeHostGPU(double *percent) {
+    return openSurgeHostGPUInfo(percent, NULL, NULL, NULL, NULL, NULL);
+}
+
+typedef CFDictionaryRef (*OpenSurgeIOReportCopyGroup)(CFStringRef, CFStringRef, uint64_t, uint64_t, uint64_t);
+typedef void *(*OpenSurgeIOReportSubscribe)(void *, CFMutableDictionaryRef, CFMutableDictionaryRef *, uint64_t, CFTypeRef);
+typedef CFDictionaryRef (*OpenSurgeIOReportSamples)(void *, CFMutableDictionaryRef, CFTypeRef);
+typedef CFDictionaryRef (*OpenSurgeIOReportDelta)(CFDictionaryRef, CFDictionaryRef, CFTypeRef);
+typedef int (^OpenSurgeIOReportBlock)(CFDictionaryRef);
+typedef void (*OpenSurgeIOReportIterate)(CFDictionaryRef, OpenSurgeIOReportBlock);
+typedef CFStringRef (*OpenSurgeIOReportString)(CFDictionaryRef);
+typedef int (*OpenSurgeIOReportInt)(CFDictionaryRef);
+typedef uint64_t (*OpenSurgeIOReportResidency)(CFDictionaryRef, int);
+typedef CFStringRef (*OpenSurgeIOReportStateName)(CFDictionaryRef, int);
+
+static OpenSurgeIOReportCopyGroup openSurgeIOCopyGroup;
+static OpenSurgeIOReportSubscribe openSurgeIOSubscribe;
+static OpenSurgeIOReportSamples openSurgeIOSamples;
+static OpenSurgeIOReportDelta openSurgeIODelta;
+static OpenSurgeIOReportIterate openSurgeIOIterate;
+static OpenSurgeIOReportString openSurgeIOName;
+static OpenSurgeIOReportString openSurgeIOGroup;
+static OpenSurgeIOReportInt openSurgeIOStateCount;
+static OpenSurgeIOReportResidency openSurgeIOResidency;
+static OpenSurgeIOReportStateName openSurgeIOStateName;
+typedef struct {
+    const char *group;
+    void *sub;
+    CFMutableDictionaryRef subbed;
+    CFDictionaryRef prev;
+} OpenSurgeNPUSrc;
+
+static OpenSurgeNPUSrc openSurgeNPUSrc[2];
+static int openSurgeNPUReady;
+static int openSurgeNPUUsePower;
+
+static int openSurgeNPUPower(double *percent) {
+    io_iterator_t iterator = 0;
+    if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("H11ANEIn"), &iterator) != KERN_SUCCESS) return 0;
+    int found = 0, on = 0;
+    io_object_t service;
+    while ((service = IOIteratorNext(iterator)) != 0) {
+        @autoreleasepool {
+            NSDictionary *power = (__bridge_transfer NSDictionary *)IORegistryEntryCreateCFProperty(service, CFSTR("IOPowerManagement"), kCFAllocatorDefault, 0);
+            id state = power[@"CurrentPowerState"];
+            if ([state isKindOfClass:NSNumber.class]) {
+                found = 1;
+                if ([(NSNumber *)state intValue] > 0) on = 1;
+            }
+        }
+        IOObjectRelease(service);
+    }
+    IOObjectRelease(iterator);
+    if (!found || percent == NULL) return 0;
+    *percent = on ? 100 : 0;
+    return 1;
+}
+
+static void openSurgeNPUSubscribe(OpenSurgeNPUSrc *src, CFStringRef group) {
+    CFMutableDictionaryRef channels = (CFMutableDictionaryRef)openSurgeIOCopyGroup(group, NULL, 0, 0, 0);
+    if (!channels) return;
+    src->sub = openSurgeIOSubscribe(NULL, channels, &src->subbed, 0, NULL);
+    if (!src->sub || !src->subbed) {
+        src->sub = NULL;
+        src->subbed = NULL;
+    }
+}
+
+static int openSurgeNPUInit(void) {
+    if (openSurgeNPUReady) return openSurgeNPUSrc[0].sub != NULL || openSurgeNPUSrc[1].sub != NULL || openSurgeNPUUsePower;
+    openSurgeNPUReady = 1;
+    openSurgeNPUSrc[0].group = "ANE";
+    openSurgeNPUSrc[1].group = "ANE1";
+    void *lib = dlopen("/usr/lib/libIOReport.dylib", RTLD_LAZY);
+    if (lib) {
+        openSurgeIOCopyGroup = dlsym(lib, "IOReportCopyChannelsInGroup");
+        openSurgeIOSubscribe = dlsym(lib, "IOReportCreateSubscription");
+        openSurgeIOSamples = dlsym(lib, "IOReportCreateSamples");
+        openSurgeIODelta = dlsym(lib, "IOReportCreateSamplesDelta");
+        openSurgeIOIterate = dlsym(lib, "IOReportIterate");
+        openSurgeIOName = dlsym(lib, "IOReportChannelGetChannelName");
+        openSurgeIOGroup = dlsym(lib, "IOReportChannelGetGroup");
+        openSurgeIOStateCount = dlsym(lib, "IOReportStateGetCount");
+        openSurgeIOResidency = dlsym(lib, "IOReportStateGetResidency");
+        openSurgeIOStateName = dlsym(lib, "IOReportStateGetNameForIndex");
+        if (openSurgeIOCopyGroup && openSurgeIOSubscribe && openSurgeIOSamples && openSurgeIODelta && openSurgeIOIterate && openSurgeIOStateCount && openSurgeIOResidency && openSurgeIOStateName) {
+            openSurgeNPUSubscribe(&openSurgeNPUSrc[0], CFSTR("ANE"));
+            openSurgeNPUSubscribe(&openSurgeNPUSrc[1], CFSTR("ANE1"));
+        }
+    }
+    if (!openSurgeNPUSrc[0].sub && !openSurgeNPUSrc[1].sub) {
+        openSurgeNPUUsePower = 1;
+        return 1;
+    }
+    return 1;
+}
+
+static int openSurgeNPUShare(OpenSurgeNPUSrc *src, double *percent) {
+    if (!src->sub || !src->subbed) return 0;
+    CFDictionaryRef current = openSurgeIOSamples(src->sub, src->subbed, NULL);
+    if (!current) return 0;
+    if (!src->prev) {
+        src->prev = current;
+        return 0;
+    }
+    CFDictionaryRef delta = openSurgeIODelta(src->prev, current, NULL);
+    CFRelease(src->prev);
+    src->prev = current;
+    if (!delta) return 0;
+    __block uint64_t running = 0, total = 0;
+    const char *want = src->group;
+    openSurgeIOIterate(delta, ^int(CFDictionaryRef ch) {
+        char group[32] = {0}, name[32] = {0};
+        CFStringRef groupRef = openSurgeIOGroup ? openSurgeIOGroup(ch) : NULL;
+        CFStringRef nameRef = openSurgeIOName ? openSurgeIOName(ch) : NULL;
+        if (groupRef) CFStringGetCString(groupRef, group, sizeof group, kCFStringEncodingUTF8);
+        if (nameRef) CFStringGetCString(nameRef, name, sizeof name, kCFStringEncodingUTF8);
+        if (strcmp(group, want) != 0 || strcasecmp(name, "status") != 0) return 0;
+        int states = openSurgeIOStateCount(ch);
+        for (int i = 0; i < states; i++) {
+            char label[32] = {0};
+            CFStringRef state = openSurgeIOStateName(ch, i);
+            if (state) CFStringGetCString(state, label, sizeof label, kCFStringEncodingUTF8);
+            uint64_t residency = openSurgeIOResidency(ch, i);
+            total += residency;
+            if (strcasecmp(label, "Running") == 0 || strcasecmp(label, "ON") == 0) running += residency;
+        }
+        return 0;
+    });
+    CFRelease(delta);
+    if (total == 0) return 0;
+    *percent = 100.0 * (double)running / (double)total;
+    if (*percent < 0) *percent = 0;
+    if (*percent > 100) *percent = 100;
+    return 1;
+}
+
+int openSurgeHostNPU(double *percent) {
+    if (percent == NULL || !openSurgeNPUInit()) return 0;
+    if (openSurgeNPUUsePower) return openSurgeNPUPower(percent);
+    double a = 0, b = 0;
+    int aOK = openSurgeNPUShare(&openSurgeNPUSrc[0], &a);
+    int bOK = openSurgeNPUShare(&openSurgeNPUSrc[1], &b);
+    if (!aOK && !bOK) return openSurgeNPUPower(percent);
+    *percent = aOK && bOK ? (a > b ? a : b) : (aOK ? a : b);
     return 1;
 }
 

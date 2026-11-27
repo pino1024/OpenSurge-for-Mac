@@ -129,6 +129,7 @@ func FormatCPUTemp(celsius float64, ok bool) string {
 type MenuBarShow struct {
 	Download    bool
 	CPU         bool
+	GPU         bool
 	Memory      bool
 	Disk        bool
 	Temperature bool
@@ -136,7 +137,7 @@ type MenuBarShow struct {
 }
 
 func DefaultMenuBarShow() MenuBarShow {
-	return MenuBarShow{Download: true, CPU: true, Memory: true, Disk: true, Temperature: true, Fan: true}
+	return MenuBarShow{Download: true, CPU: true, GPU: true, Memory: true, Disk: true, Temperature: true, Fan: true}
 }
 
 // FormatDiskPercent is the same 4-character percent width as CPU and memory.
@@ -144,20 +145,24 @@ func FormatDiskPercent(percent float64) string {
 	return FormatCPUPercent(percent)
 }
 
-// FormatMenuBarStats is the combined menubar label: rate, CPU, memory, disk, core temp, fan RPM.
-func FormatMenuBarStats(bytesPerSecond int64, cpuPercent, memPercent, diskPercent, tempC float64, tempOK bool, fanRPM float64, fanOK bool, show MenuBarShow) string {
+// FormatMenuBarStats is the combined menubar label in the same order as the
+// tray meter rows: CPU, GPU, memory, disk, then download, core temp, fan RPM.
+func FormatMenuBarStats(bytesPerSecond int64, cpuPercent, gpuPercent, memPercent, diskPercent, tempC float64, tempOK bool, fanRPM float64, fanOK bool, show MenuBarShow) string {
 	var parts []string
-	if show.Download {
-		parts = append(parts, FormatDownloadRate(bytesPerSecond))
-	}
 	if show.CPU {
 		parts = append(parts, FormatCPUPercent(cpuPercent))
+	}
+	if show.GPU {
+		parts = append(parts, FormatCPUPercent(gpuPercent))
 	}
 	if show.Memory {
 		parts = append(parts, FormatMemoryPercent(memPercent))
 	}
 	if show.Disk {
 		parts = append(parts, FormatDiskPercent(diskPercent))
+	}
+	if show.Download {
+		parts = append(parts, FormatDownloadRate(bytesPerSecond))
 	}
 	if show.Temperature {
 		parts = append(parts, FormatCPUTemp(tempC, tempOK))

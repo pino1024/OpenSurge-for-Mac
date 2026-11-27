@@ -37,6 +37,7 @@ type Actions struct {
 	LoginSettings         func() error
 	CheckUpdates          func(context.Context) any
 	Uninstall             func(context.Context) (bool, error)
+	DisplayRestore        func(context.Context, string) (any, error)
 }
 
 type FanPoint struct {
@@ -77,6 +78,7 @@ func (a *Actions) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		FanVisible *bool       `json:"fan_visible"`
 		FanEnabled *bool       `json:"fan_enabled"`
 		FanPoints  [6]FanPoint `json:"fan_points"`
+		Action     string      `json:"action"`
 	}
 	var payload request
 	limit := int64(256 << 10)
@@ -233,6 +235,24 @@ func (a *Actions) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		result, err = a.SetLogin(*payload.Enabled)
 	case "/desktop/v1/login-settings":
 		err = a.LoginSettings()
+	case "/desktop/v1/display-restore":
+		if payload.Action != "" && payload.Action != "status" && payload.Action != "snapshot" && payload.Action != "restore" {
+			http.Error(w, "unsupported display restore action", http.StatusBadRequest)
+			return
+		}
+		if payload != (request{Action: payload.Action}) {
+			http.Error(w, "display restore takes only an action", http.StatusBadRequest)
+			return
+		}
+		if a.DisplayRestore == nil {
+			http.Error(w, "display restore is unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		action := payload.Action
+		if action == "" {
+			action = "status"
+		}
+		result, err = a.DisplayRestore(r.Context(), action)
 	case "/desktop/v1/check-updates":
 		result = a.CheckUpdates(r.Context())
 	case "/desktop/v1/uninstall":
