@@ -561,11 +561,49 @@ function daysLeftMark(target, from = new Date()) {
 
 function openSongDB() {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(SONG_DB, 1)
-    req.onupgradeneeded = () => req.result.createObjectStore(SONG_STORE)
+    const req = indexedDB.open(SONG_DB, 2)
+    req.onupgradeneeded = () => {
+      const db = req.result
+      if (!db.objectStoreNames.contains(SONG_STORE)) db.createObjectStore(SONG_STORE)
+      if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv')
+    }
     req.onsuccess = () => resolve(req.result)
     req.onerror = () => reject(req.error)
   })
+}
+
+function trafficCacheKey(range = trafficRange, at = trafficAt()) {
+  return `traffic:${range}:${at || 'now'}`
+}
+
+function readTrafficMemory(range = trafficRange) {
+  try {
+    return JSON.parse(localStorage.getItem(`landash-traffic:${range}`) || 'null')
+  } catch {
+    return null
+  }
+}
+
+function writeTrafficMemory(range, data) {
+  if (!data || data.ok === false) return
+  try { localStorage.setItem(`landash-traffic:${range}`, JSON.stringify(data)) } catch {}
+  openSongDB().then(db => {
+    const tx = db.transaction('kv', 'readwrite')
+    tx.objectStore('kv').put(data, trafficCacheKey(range, trafficAt()))
+  }).catch(() => {})
+}
+
+function applyTrafficPack(pack) {
+  if (!pack) return false
+  const slice = pack[trafficRange] || pack.hour
+  if (!slice || typeof slice !== 'object') return false
+  paintVolume({
+    ...slice,
+    ok: true,
+    download: pack.download,
+    download_ok: pack.download_ok,
+  })
+  return true
 }
 
 async function loadSong() {
@@ -1498,6 +1536,805 @@ function lockPageZoom() {
   })
 }
 
+const HOST_SEGS = 14
+const PAGE_KEY = 'landash-page'
+const FAN_W = 320
+const FAN_H = 132
+const FAN_PAD = { l: 36, r: 10, t: 14, b: 22 }
+const FAN_TMIN = 30
+const FAN_TMAX = 105
+let boardPage = 0
+let hostChart = 'cpu'
+let lastHost = null
+let trafficRange = 'hour'
+let selectedHour = ''
+let selectedDay = ''
+let selectedMonth = ''
+let selectedYear = ''
+let trafficBounds = { min: '', max: '' }
+let proxyBusy = false
+let fanConfig = { visible: true, enabled: true, points: [{ c: 60, p: 0 }, { c: 72, p: 26 }, { c: 85, p: 100 }] }
+let fanDraft = null
+let fanSelected = null
+let fanDrag = null
+let fanBusy = false
+
+function formatMeterRate(value) {
+  if (!Number.isFinite(value) || value < 0) return '—'
+  if (value < 1000) return `${Math.round(value)}B`
+  if (value < 1_000_000) return `${Math.round(value / 1000)}K`
+  if (value < 1_000_000_000) return `${Math.round(value / 1_000_000)}M`
+  return `${Math.round(value / 1_000_000_000)}G`
+}
+
+function formatTemp(value) {
+  return value > 0 ? `${Math.round(value)}°` : '—'
+}
+
+function formatPercent(ok, value) {
+  return ok ? `${Math.round(value)}%` : '—'
+}
+
+function compactMemory(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '—'
+  const gb = bytes / 1_073_741_824
+  return gb >= 10 ? `${Math.round(gb)}GB` : `${gb.toFixed(1)}GB`
+}
+
+function compactDisk(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '—'
+  const gb = bytes / 1_000_000_000
+  return gb >= 10 ? `${Math.round(gb)}GB` : `${gb.toFixed(1)}GB`
+}
+
+const RING_CX = 59.5
+const RING_CY = 61.48715261785473
+const RING_R = 51.5
+const RING_START = 148.69008689281117 * Math.PI / 180
+const RING_SWEEP = 242.6198262143777 * Math.PI / 180
+const RING_TOP_GAP = 64
+
+function ringPoint(progress) {
+  const angle = RING_START + RING_SWEEP * progress
+  return { x: RING_CX + RING_R * Math.cos(angle), y: RING_CY + RING_R * Math.sin(angle) }
+}
+
+function ringSegment(from, to) {
+  const start = Math.max(0, Math.min(1, from))
+  const end = Math.max(0, Math.min(1, to))
+  if (end <= start) return ''
+  const p0 = ringPoint(start)
+  const p1 = ringPoint(end)
+  const large = RING_SWEEP * (end - start) > Math.PI ? 1 : 0
+  return `M ${p0.x} ${p0.y} A ${RING_R} ${RING_R} 0 ${large} 1 ${p1.x} ${p1.y}`
+}
+
+function ringPath(from, to) {
+  const gap = Math.min(1, Math.max(0, RING_TOP_GAP / (RING_R * RING_SWEEP)))
+  const gapStart = (1 - gap) / 2
+  const gapEnd = gapStart + gap
+  return [ringSegment(from, Math.min(to, gapStart)), ringSegment(Math.max(from, gapEnd), to)].filter(Boolean).join(' ')
+}
+
+function meterRingHTML(name, color, progress, top, center) {
+  const degree = center.endsWith('°') && center.length > 1
+  const compact = !degree && center.includes('GB')
+  const fill = ringPath(0, Math.max(0, Math.min(1, progress)))
+  const track = ringPath(0, 1)
+  const value = fill ? `<path class="host-ring-value" d="${fill}" style="color:${color}"></path>` : ''
+  const centerHTML = degree
+    ? `${center.slice(0, -1)}<small>°</small>`
+    : center
+  return `<div class="host-ring-card">
+    <span class="host-ring-wrap">
+      <svg class="host-ring" viewBox="0 0 120 120" aria-hidden="true">
+        <path class="host-ring-track" d="${track}"></path>
+        ${value}
+      </svg>
+      <span class="host-ring-top">${top}</span>
+      <span class="host-ring-center${compact ? ' compact' : ''}${degree ? ' degree' : ''}">${centerHTML}</span>
+      <span class="host-ring-name">${name}</span>
+    </span>
+  </div>`
+}
+
+function meterBarHTML(items, named) {
+  return items.map((item, index) => {
+    const lit = Math.round(Math.min(100, Math.max(0, item.value)) / 100 * HOST_SEGS)
+    const segs = Array.from({ length: HOST_SEGS }, (_, segment) => `<span class="cpu-seg${segment < lit ? ' on' : ''}"></span>`).join('')
+    const foot = named && item.name
+      ? `<span class="cpu-name">${item.name}</span>`
+      : typeof item.temp === 'number' && item.temp > 0
+        ? `<span class="cpu-temp">${Math.round(item.temp)}°</span>`
+        : ''
+    return `<div class="cpu-bar"><div class="cpu-segs">${segs}</div>${foot}</div>`
+  }).join('')
+}
+
+function formatTrafficValue(value, base, units) {
+  if (!Number.isFinite(value) || value <= 0) return `0 ${units[0]}`
+  const exponent = Math.min(Math.floor(Math.log(value) / Math.log(base)), units.length - 1)
+  const amount = value / base ** exponent
+  const precision = amount >= 100 || exponent === 0 ? 0 : amount >= 10 ? 1 : 2
+  return `${amount.toFixed(precision).replace(/\.0+$/, '').replace(/(\.\d)0$/, '$1')} ${units[exponent]}`
+}
+
+function formatBytes(value) {
+  return formatTrafficValue(value, 1024, ['B', 'KB', 'MB', 'GB', 'TB'])
+}
+
+function formatRate(value) {
+  return `${formatTrafficValue(value, 1000, ['B', 'kB', 'MB', 'GB', 'TB'])}/s`
+}
+
+function formatAxisBytes(value) {
+  if (!Number.isFinite(value) || value <= 0) return '0'
+  return formatBytes(value).replace(' ', '')
+}
+
+function localISODate(date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+
+function localISOMonth(date) {
+  return localISODate(date).slice(0, 7)
+}
+
+function localISOHour(date) {
+  return `${localISODate(date)}T${String(date.getHours()).padStart(2, '0')}:00`
+}
+
+function currentPeriods(now = new Date()) {
+  return { hour: localISOHour(now), day: localISODate(now), month: localISOMonth(now), year: String(now.getFullYear()) }
+}
+
+function jumpTrafficNow() {
+  const next = currentPeriods()
+  selectedHour = next.hour
+  selectedDay = next.day
+  selectedMonth = next.month
+  selectedYear = next.year
+}
+
+function trafficAt() {
+  if (trafficRange === 'minute') return selectedHour
+  if (trafficRange === 'day') return selectedMonth
+  if (trafficRange === 'month') return selectedYear
+  return selectedDay
+}
+
+function shiftTraffic(direction) {
+  const { min, max } = trafficBounds.min ? trafficBounds : defaultPeriodBounds(trafficRange)
+  if (trafficRange === 'minute') {
+    const next = shiftHour(selectedHour, direction)
+    if (next < min || next > max) return
+    selectedHour = next
+  } else if (trafficRange === 'day') {
+    const next = shiftMonth(selectedMonth, direction)
+    if (next < min || next > max) return
+    selectedMonth = next
+  } else if (trafficRange === 'month') {
+    const next = String(Number(selectedYear) + direction)
+    if (next < min || next > max) return
+    selectedYear = next
+  } else {
+    const next = shiftDay(selectedDay, direction)
+    if (next < min || next > max) return
+    selectedDay = next
+  }
+  refreshTraffic().catch(() => {})
+}
+
+function parseLocalDate(value) {
+  const [year, month, day] = String(value).split('-').map(Number)
+  return new Date(year, (month || 1) - 1, day || 1)
+}
+
+function parseLocalHour(value) {
+  const [datePart, timePart = '00:00'] = String(value).split('T')
+  const [year, month, day] = datePart.split('-').map(Number)
+  const [hour] = timePart.split(':').map(Number)
+  return new Date(year, (month || 1) - 1, day || 1, hour || 0)
+}
+
+function shiftHour(value, direction) {
+  const date = parseLocalHour(value)
+  date.setHours(date.getHours() + direction)
+  return localISOHour(date)
+}
+
+function shiftDay(value, direction) {
+  const date = parseLocalDate(value)
+  date.setDate(date.getDate() + direction)
+  return localISODate(date)
+}
+
+function shiftMonth(value, direction) {
+  const date = parseLocalDate(`${value}-01`)
+  date.setMonth(date.getMonth() + direction)
+  return localISOMonth(date)
+}
+
+function defaultPeriodBounds(range = 'hour') {
+  const max = new Date()
+  if (range === 'minute') {
+    const min = new Date(max.getTime() - 24 * 60 * 60 * 1000)
+    return { min: localISOHour(min), max: localISOHour(max) }
+  }
+  if (range === 'hour') {
+    const min = new Date(max.getFullYear(), max.getMonth() - 3, max.getDate())
+    return { min: localISODate(min), max: localISODate(max) }
+  }
+  if (range === 'month') return { min: String(max.getFullYear() - 9), max: String(max.getFullYear()) }
+  const min = new Date(max.getFullYear(), max.getMonth() - 11, 1)
+  return { min: localISODate(min), max: localISODate(max) }
+}
+
+function parseBound(value, range) {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) {
+    if (range === 'minute') return String(value).slice(0, 16)
+    if (range === 'month') return String(value).slice(0, 4)
+    return String(value).slice(0, range === 'day' ? 7 : 10)
+  }
+  if (range === 'minute') return localISOHour(date)
+  if (range === 'month') return String(date.getFullYear())
+  return range === 'day' ? localISOMonth(date) : localISODate(date)
+}
+
+function formatPeriodTrigger(value, range) {
+  if (range === 'minute') {
+    const date = parseLocalHour(value)
+    return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  }
+  if (range === 'month') return String(value).slice(0, 4)
+  if (range === 'day') {
+    const date = parseLocalDate(`${String(value).slice(0, 7)}-01`)
+    return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('zh-CN', { year: 'numeric', month: 'short' })
+  }
+  const date = parseLocalDate(value)
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('zh-CN', { year: 'numeric', month: 'short', day: 'numeric' })
+}
+
+function formatBucketLabel(start, range) {
+  const date = new Date(start)
+  if (Number.isNaN(date.getTime())) return '—'
+  if (range === 'day') return date.toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })
+  if (range === 'month') return date.toLocaleDateString('zh-CN', { year: 'numeric', month: 'short' })
+  return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+}
+
+function isCurrentBucket(start, range) {
+  const date = new Date(start)
+  if (Number.isNaN(date.getTime())) return false
+  const now = new Date()
+  if (range === 'month') return date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth()
+  if (range === 'day') return date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate()
+  if (range === 'hour') return date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate() && date.getHours() === now.getHours()
+  return date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate() && date.getHours() === now.getHours() && date.getMinutes() === now.getMinutes()
+}
+
+function visibleChartPoints(points, minSlots = 5) {
+  if (points.length <= minSlots) return points
+  let start = 0
+  let end = points.length - 1
+  while (start < points.length && points[start].download <= 0) start++
+  while (end > start && points[end].download <= 0) end--
+  if (start >= points.length) return points.slice(Math.max(0, points.length - minSlots))
+  let extra = minSlots - (end - start + 1)
+  while (extra > 0 && start > 0) {
+    start--
+    extra--
+  }
+  while (extra > 0 && end < points.length - 1) {
+    end++
+    extra--
+  }
+  return points.slice(start, end + 1)
+}
+
+function volumeCaption(ok, range, empty) {
+  if (!ok) return '流量暂不可用'
+  if (empty) return '暂无流量数据'
+  if (range === 'month') return '按年 · 近 10 年'
+  if (range === 'day') return '按天 · 本地存档'
+  if (range === 'minute') return '按分钟 · 近 24 小时'
+  return '按小时 · 本地存档'
+}
+
+function setText(id, value) {
+  const node = document.getElementById(id)
+  if (node) node.textContent = value
+}
+
+function paintVolume(data) {
+  const ok = Boolean(data?.ok)
+  const rawPoints = Array.isArray(data?.points) ? data.points : []
+  const points = rawPoints
+  const values = points.map(point => Number(point.download) || 0)
+  const peak = values.length ? Math.max(0, ...values) : 0
+  const scale = Math.max(1, peak)
+  const count = Math.max(1, values.length)
+  const peakIndex = values.findIndex(value => value === peak)
+  const peakPct = peak / scale * 100
+  const mid = peak / 2
+  const midLabel = formatAxisBytes(mid)
+  const peakLabel = formatAxisBytes(peak)
+  const showMid = mid > 0 && midLabel !== peakLabel && midLabel !== '0'
+  const periodLabels = { minute: '本小时', hour: '当日', day: '当月', month: '当年' }
+  setText('host-traffic-status', volumeCaption(ok, trafficRange, points.length === 0))
+  setText('host-traffic-period-label', periodLabels[trafficRange] || '当日')
+  setText('host-traffic-rate', data?.download_ok ? formatRate(data.download) : '—')
+  setText('host-traffic-total', ok ? formatBytes(data.total || 0) : '—')
+  setText('host-period-value', formatPeriodTrigger(trafficAt(), trafficRange))
+  const axis = document.getElementById('host-traffic-y')
+  if (axis) axis.innerHTML = `<div class="host-chart-scale">${peak > 0 ? `<span class="peak" style="bottom:${peakPct}%">${peakLabel}</span>` : ''}${showMid ? `<span style="bottom:${peakPct / 2}%">${midLabel}</span>` : ''}<span class="zero">0</span></div>`
+  const guide = document.getElementById('host-traffic-peak')
+  if (guide) {
+    if (peak > 0) {
+      guide.hidden = false
+      guide.style.bottom = `${peakPct}%`
+      guide.style.width = `${(peakIndex + 0.5) / count * 100}%`
+    } else guide.hidden = true
+  }
+  const bars = document.getElementById('host-traffic-bars')
+  if (bars) {
+    const gap = count <= 12 ? 0.35 : 0.12
+    const slotW = 100 / count
+    const barW = Math.max(0.25, slotW - gap)
+    const ns = 'http://www.w3.org/2000/svg'
+    const svg = document.createElementNS(ns, 'svg')
+    svg.setAttribute('class', 'host-traffic-svg')
+    svg.setAttribute('viewBox', '0 0 100 50')
+    svg.setAttribute('preserveAspectRatio', 'none')
+    points.forEach((point, index) => {
+      const bh = point.download > 0 ? Math.max(point.download / scale * 48, 1.4) : 0
+      const rect = document.createElementNS(ns, 'rect')
+      rect.setAttribute('class', isCurrentBucket(point.start, trafficRange) ? 'host-download-bar current' : 'host-download-bar')
+      rect.setAttribute('data-bytes', String(point.download || 0))
+      rect.setAttribute('data-start', point.start || '')
+      rect.setAttribute('x', (index * slotW + (slotW - barW) / 2).toFixed(2))
+      rect.setAttribute('y', (50 - bh).toFixed(2))
+      rect.setAttribute('width', barW.toFixed(2))
+      rect.setAttribute('height', bh.toFixed(2))
+      rect.setAttribute('rx', '0.4')
+      svg.appendChild(rect)
+    })
+    bars.replaceChildren(svg)
+  }
+  if (ok) writeTrafficMemory(trafficRange, { ...data, ok: true })
+  trafficBounds = {
+    min: parseBound(data?.min_at, trafficRange) || defaultPeriodBounds(trafficRange).min,
+    max: parseBound(data?.max_at, trafficRange) || defaultPeriodBounds(trafficRange).max,
+  }
+  const at = trafficAt()
+  const prev = document.getElementById('host-period-prev')
+  const next = document.getElementById('host-period-next')
+  if (prev) prev.disabled = at <= trafficBounds.min
+  if (next) next.disabled = at >= trafficBounds.max
+  document.querySelectorAll('#host-range button').forEach(btn => {
+    btn.setAttribute('aria-pressed', btn.dataset.range === trafficRange ? 'true' : 'false')
+  })
+}
+
+function bindTrafficTip() {
+  const plot = document.getElementById('host-traffic-plot')
+  const tip = document.getElementById('host-traffic-tip')
+  const hide = () => { tip.hidden = true }
+  const show = event => {
+    const slots = [...plot.querySelectorAll('[data-start]')]
+    if (!slots.length) return hide()
+    const rect = plot.getBoundingClientRect()
+    if (rect.width <= 0) return
+    const x = ('clientX' in event ? event.clientX : event.touches?.[0]?.clientX) ?? 0
+    const ratio = Math.min(0.999, Math.max(0, (x - rect.left) / rect.width))
+    const index = Math.floor(ratio * slots.length)
+    const slot = slots[index]
+    if (!slot) return hide()
+    tip.hidden = false
+    tip.textContent = `${formatBucketLabel(slot.dataset.start, trafficRange)} · ${formatBytes(Number(slot.dataset.bytes) || 0)}`
+    tip.style.left = `${(index + 0.5) / slots.length * 100}%`
+    tip.style.transform = index === 0 ? 'translateX(0)' : index === slots.length - 1 ? 'translateX(-100%)' : 'translateX(-50%)'
+  }
+  plot.addEventListener('pointermove', show)
+  plot.addEventListener('pointerenter', show)
+  plot.addEventListener('pointerleave', hide)
+}
+
+let trafficAbort = null
+
+function showCachedTraffic() {
+  const cached = readTrafficMemory()
+  if (cached) paintVolume(cached)
+}
+
+async function refreshTraffic() {
+  showCachedTraffic()
+  trafficAbort?.abort()
+  const ctrl = new AbortController()
+  trafficAbort = ctrl
+  const timer = setTimeout(() => ctrl.abort(), 4000)
+  try {
+    const query = new URLSearchParams({ range: trafficRange })
+    const at = trafficAt()
+    if (at) query.set('at', at)
+    const res = await fetch(`/api/traffic?${query}`, { cache: 'no-store', signal: ctrl.signal })
+    const data = await res.json()
+    if (ctrl.signal.aborted) return
+    paintVolume(data)
+  } catch (err) {
+    if (err?.name === 'AbortError') return
+    if (!readTrafficMemory()) paintVolume({ ok: false })
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function paintProxy(data) {
+  const card = document.getElementById('host-proxy')
+  const on = Boolean(data?.ok && data.enabled)
+  card.classList.toggle('on', on)
+  document.getElementById('host-proxy-state').textContent = !data?.ok ? '暂不可用' : on ? '已开启' : '已关闭'
+  document.getElementById('host-proxy-on').disabled = proxyBusy || !data?.ok || on
+  document.getElementById('host-proxy-off').disabled = proxyBusy || !data?.ok || !on
+  document.getElementById('host-proxy-on').setAttribute('aria-pressed', on ? 'true' : 'false')
+  document.getElementById('host-proxy-off').setAttribute('aria-pressed', on ? 'false' : 'true')
+  const err = document.getElementById('host-proxy-error')
+  if (data?.warning) {
+    err.hidden = false
+    err.textContent = data.warning
+  } else err.hidden = true
+}
+
+async function refreshProxy() {
+  try {
+    const res = await fetch('/api/proxy')
+    paintProxy(await res.json())
+  } catch {
+    paintProxy({ ok: false })
+  }
+}
+
+async function setProxy(enabled) {
+  if (proxyBusy) return
+  proxyBusy = true
+  paintProxy({ ok: true, enabled: !enabled })
+  try {
+    const res = await fetch('/api/proxy', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }) })
+    paintProxy(await res.json())
+  } catch {
+    paintProxy({ ok: false })
+  } finally {
+    proxyBusy = false
+    refreshProxy().catch(() => {})
+  }
+}
+
+function fanX(c) {
+  return FAN_PAD.l + (c - FAN_TMIN) / (FAN_TMAX - FAN_TMIN) * (FAN_W - FAN_PAD.l - FAN_PAD.r)
+}
+
+function fanY(p) {
+  return FAN_PAD.t + (1 - p / 100) * (FAN_H - FAN_PAD.t - FAN_PAD.b)
+}
+
+function fanSpeedRPM(percent, min, max) {
+  return min + (max - min) * percent / 100
+}
+
+function moveFanPoint(points, index, c, p) {
+  const next = points.map(point => ({ ...point }))
+  const point = next[index]
+  if (!point) return next
+  const minC = index > 0 ? next[index - 1].c + 2 : FAN_TMIN
+  const maxC = index < next.length - 1 ? next[index + 1].c - 2 : FAN_TMAX
+  const minP = index > 0 ? next[index - 1].p : 0
+  const maxP = index < next.length - 1 ? next[index + 1].p : 100
+  point.c = Math.round(Math.min(maxC, Math.max(minC, c)))
+  point.p = Math.round(Math.min(maxP, Math.max(minP, p)))
+  return next
+}
+
+function paintFanCurve() {
+  const svg = document.getElementById('host-fan-svg')
+  const points = fanDraft ?? fanConfig.points
+  const meters = lastHost || {}
+  const range = meters.fan_max > meters.fan_min && meters.fan_min >= 0 ? { min: meters.fan_min, max: meters.fan_max } : null
+  const speedLabel = percent => (range ? String(Math.round(fanSpeedRPM(percent, range.min, range.max))) : '')
+  const line = [`M ${fanX(FAN_TMIN).toFixed(1)} ${fanY(points[0]?.p ?? 0).toFixed(1)}`, ...points.map(point => `L ${fanX(point.c).toFixed(1)} ${fanY(point.p).toFixed(1)}`), `L ${fanX(FAN_TMAX).toFixed(1)} ${fanY(points.at(-1)?.p ?? 0).toFixed(1)}`].join(' ')
+  const grids = [0, 50, 100].map(percent => `<g><line class="fan-curve-grid" x1="${FAN_PAD.l}" x2="${FAN_W - FAN_PAD.r}" y1="${fanY(percent)}" y2="${fanY(percent)}" />${range ? `<text class="fan-curve-label" x="${FAN_PAD.l - 4}" y="${fanY(percent) + 3}" text-anchor="end">${speedLabel(percent)}</text>` : ''}</g>`).join('')
+  const temps = [40, 60, 80, 100].map(temp => `<text class="fan-curve-label" x="${fanX(temp)}" y="${FAN_H - 6}" text-anchor="middle">${temp}</text>`).join('')
+  const live = meters.control_ok && meters.control_temp > 0
+    ? `<circle class="fan-live" cx="${fanX(Math.min(FAN_TMAX, Math.max(FAN_TMIN, meters.control_temp)))}" cy="${fanY(Math.min(100, Math.max(0, meters.control_percent)))}" r="4"></circle>`
+    : ''
+  const handles = points.map((point, index) => `<circle class="fan-handle${fanSelected === index ? ' selected' : ''}" data-index="${index}" cx="${fanX(point.c)}" cy="${fanY(point.p)}" r="7"></circle>`).join('')
+  const chosen = fanSelected != null ? points[fanSelected] : null
+  const readout = chosen ? (range ? `${chosen.c}°C · ${speedLabel(chosen.p)} rpm` : `${chosen.c}°C · ${chosen.p}%`) : ''
+  const readoutX = chosen ? Math.min(FAN_W - 58, Math.max(FAN_PAD.l + 34, fanX(chosen.c))) : 0
+  const readoutAbove = chosen ? fanY(chosen.p) > 40 : false
+  const readoutY = chosen ? (readoutAbove ? fanY(chosen.p) - 16 : fanY(chosen.p) + 22) : 0
+  const readoutWidth = readout.length * 6.4 + 14
+  const chip = chosen ? `<rect class="fan-point-chip" x="${readoutX - readoutWidth / 2}" y="${readoutY - 11}" width="${readoutWidth}" height="15" rx="4"></rect><text class="fan-point-value" x="${readoutX}" y="${readoutY}" text-anchor="middle">${readout}</text>` : ''
+  svg.innerHTML = `${grids}${temps}<path class="fan-curve-line" d="${line}"></path>${live}${handles}${chip}`
+  const enabled = document.getElementById('host-fan-enabled')
+  enabled.checked = fanConfig.enabled
+  enabled.disabled = fanBusy
+  const caption = meters.control_ok && meters.control_temp > 0
+    ? `控制温度 ${Math.round(meters.control_temp)}°C${meters.fan_ok ? ` · ${Math.round(meters.fan_rpm)} rpm` : ''}`
+    : '正在采样风扇…'
+  document.getElementById('host-fan-caption').textContent = `${caption} · 拖动圆点调整风扇曲线。`
+}
+
+function pointFromPointer(svg, event) {
+  const matrix = svg.getScreenCTM()
+  if (!matrix) return null
+  const pt = svg.createSVGPoint()
+  pt.x = event.clientX
+  pt.y = event.clientY
+  const mapped = pt.matrixTransform(matrix.inverse())
+  const c = FAN_TMIN + (mapped.x - FAN_PAD.l) / (FAN_W - FAN_PAD.l - FAN_PAD.r) * (FAN_TMAX - FAN_TMIN)
+  const p = (1 - (mapped.y - FAN_PAD.t) / (FAN_H - FAN_PAD.t - FAN_PAD.b)) * 100
+  return { c, p }
+}
+
+async function saveFan(next) {
+  fanBusy = true
+  document.getElementById('host-fan-error').hidden = true
+  try {
+    const res = await fetch('/api/fan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(next) })
+    const data = await res.json()
+    if (!data.ok) throw new Error(data.error || 'unavailable')
+    fanConfig = { visible: data.visible, enabled: data.enabled, points: data.points }
+    fanDraft = null
+  } catch (cause) {
+    const err = document.getElementById('host-fan-error')
+    err.hidden = false
+    err.textContent = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    fanBusy = false
+    paintFanCurve()
+  }
+}
+
+async function refreshFan() {
+  try {
+    const res = await fetch('/api/fan')
+    const data = await res.json()
+    if (data.ok && Array.isArray(data.points) && data.points.length >= 2 && fanDrag == null) {
+      fanConfig = { visible: data.visible, enabled: data.enabled, points: data.points }
+      fanDraft = null
+    }
+  } catch { /* keep last curve */ }
+  paintFanCurve()
+}
+
+function bindFanCurve() {
+  const svg = document.getElementById('host-fan-svg')
+  svg.addEventListener('pointerdown', event => {
+    const handle = event.target.closest?.('.fan-handle')
+    if (!handle) {
+      fanSelected = null
+      paintFanCurve()
+      return
+    }
+    const index = Number(handle.dataset.index)
+    fanDrag = index
+    fanSelected = index
+    fanDraft = (fanDraft ?? fanConfig.points).map(point => ({ ...point }))
+    svg.setPointerCapture?.(event.pointerId)
+    paintFanCurve()
+    event.preventDefault()
+  })
+  svg.addEventListener('pointermove', event => {
+    if (fanDrag == null) return
+    const next = pointFromPointer(svg, event)
+    if (!next) return
+    fanDraft = moveFanPoint(fanDraft ?? fanConfig.points, fanDrag, next.c, next.p)
+    paintFanCurve()
+  })
+  const endDrag = () => {
+    if (fanDrag == null) return
+    const points = fanDraft ?? fanConfig.points
+    fanDrag = null
+    void saveFan({ ...fanConfig, points })
+  }
+  svg.addEventListener('pointerup', endDrag)
+  svg.addEventListener('pointercancel', endDrag)
+  document.getElementById('host-fan-enabled').addEventListener('change', event => {
+    void saveFan({ ...fanConfig, enabled: event.target.checked, points: fanDraft ?? fanConfig.points })
+  })
+}
+
+function setHostChart(next) {
+  hostChart = next
+  const titles = { cpu: '本机状态', gpu: 'GPU 状态', traffic: '网络流量', fan: '风扇调控' }
+  document.getElementById('host-chart-title').textContent = titles[next] || '本机状态'
+  document.querySelectorAll('#host-tabs button').forEach(btn => {
+    btn.setAttribute('aria-pressed', btn.dataset.chart === next ? 'true' : 'false')
+  })
+  ;['cpu', 'gpu', 'traffic', 'fan'].forEach(name => {
+    const panel = document.getElementById(`host-chart-${name}`)
+    const on = name === next
+    panel.classList.toggle('on', on)
+    panel.hidden = !on
+  })
+  requestAnimationFrame(() => {
+    if (lastHost) paintHost(lastHost)
+    if (next === 'traffic') refreshTraffic().catch(() => {})
+    if (next === 'fan') refreshFan().catch(() => {})
+  })
+}
+
+function paintHost(data) {
+  lastHost = data
+  const cpuTemp = data.temperature_ok ? formatTemp(data.temperature) : '—'
+  const gpuTemp = formatTemp(data.gpu_temp)
+  const memoryUsed = data.memory_used > 0 ? data.memory_used : data.memory_ok && data.memory_total > 0 ? data.memory_total * data.memory / 100 : 0
+  const diskUsed = data.disk_used > 0 ? data.disk_used : data.disk_ok && data.disk_total > 0 ? data.disk_total * data.disk / 100 : 0
+  document.getElementById('host-rings').innerHTML = [
+    meterRingHTML('CPU', 'var(--ring-cpu, #30d158)', data.cpu_ok ? data.cpu / 100 : 0, formatPercent(data.cpu_ok, data.cpu), cpuTemp),
+    meterRingHTML('GPU', 'var(--ring-gpu, #409cff)', data.gpu_ok ? data.gpu / 100 : 0, formatPercent(data.gpu_ok, data.gpu), gpuTemp),
+    meterRingHTML('RAM', 'var(--ring-ram, #bf5af2)', data.memory_ok ? data.memory / 100 : 0, formatPercent(data.memory_ok, data.memory), compactMemory(memoryUsed)),
+    meterRingHTML('SSD', 'var(--ring-ssd, #ff6482)', data.disk_ok ? data.disk / 100 : 0, formatPercent(data.disk_ok, data.disk), compactDisk(diskUsed)),
+  ].join('')
+  document.getElementById('host-down').textContent = data.download_ok ? formatMeterRate(data.download) : '—'
+  document.getElementById('host-fan').textContent = data.fan_ok ? `${Math.round(data.fan_rpm)}` : '—'
+  const cores = Array.isArray(data.cores) ? data.cores : []
+  const temps = Array.isArray(data.core_temps) ? data.core_temps : []
+  document.getElementById('host-cores').innerHTML = meterBarHTML(cores.map((value, i) => ({ value, temp: temps[i] })), false)
+  const groups = [['供电', data.power_temp], ['GPU', data.gpu_temp], ['CPU', data.perf_temp]]
+  document.getElementById('host-groups').innerHTML = groups.some(([, v]) => v > 0)
+    ? groups.map(([name, value]) => `<span>${name}<b>${value > 0 ? `${Math.round(value)}°` : '—'}</b></span>`).join('')
+    : ''
+  const gpuItems = []
+  if (data.gpu_ok) {
+    gpuItems.push({ name: 'GPU', value: data.gpu, temp: data.gpu_temp })
+    gpuItems.push({ name: '渲染', value: data.gpu_renderer })
+    gpuItems.push({ name: '几何', value: data.gpu_tiler })
+  }
+  if (data.gpu_memory_ok) gpuItems.push({ name: '显存', value: data.gpu_memory })
+  if (data.npu_ok) gpuItems.push({ name: 'NPU', value: data.npu })
+  document.getElementById('host-gpu-bars').innerHTML = meterBarHTML(gpuItems, true)
+  document.getElementById('host-gpu-empty').hidden = gpuItems.length > 0
+  if (fanDrag == null) paintFanCurve()
+}
+
+async function refreshHost() {
+  try {
+    const res = await fetch('/api/host')
+    const data = await res.json()
+    paintHost(data)
+    applyTrafficPack(data.traffic)
+  } catch { /* keep last sample */ }
+}
+
+let macPresent = null
+let macMisses = 0
+let macWatchTimer = 0
+
+async function pingMac() {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 1500)
+  try {
+    const res = await fetch('/api/health', { cache: 'no-store', signal: ctrl.signal })
+    if (!res.ok) throw new Error('down')
+    const data = await res.json().catch(() => ({}))
+    macMisses = 0
+    if (data.locked) {
+      if (macPresent !== false) {
+        macPresent = false
+        applyBoardPage(0)
+      }
+    } else {
+      const resumed = macPresent === false
+      macPresent = true
+      if (resumed) applyBoardPage(1)
+    }
+  } catch {
+    macMisses += 1
+    if (macMisses >= 2 && macPresent !== false) {
+      macPresent = false
+      applyBoardPage(0)
+    }
+  } finally {
+    clearTimeout(timer)
+    macWatchTimer = window.setTimeout(() => { pingMac().catch(() => {}) }, macPresent === false ? 800 : 2000)
+  }
+}
+
+function swipeIgnored(target) {
+  return Boolean(target.closest?.('button, a, input, textarea, select, label, .hours, .days, .host-tabs, .host-chart-head, .host-chart-plot, .host-traffic-caption, .host-range-switch, .host-period-picker, .fan-curve-chart, .host-proxy, .city-sheet, .alarm-ring'))
+}
+
+function applyBoardPage(next, offset = 0, animate = true) {
+  boardPage = Math.max(0, Math.min(1, next))
+  sessionStorage.setItem(PAGE_KEY, String(boardPage))
+  const track = document.getElementById('pager-track')
+  track.style.transition = animate ? '' : 'none'
+  track.style.transform = `translate3d(calc(${-boardPage * 100}% + ${offset}px), 0, 0)`
+  document.querySelectorAll('.page').forEach(page => {
+    const on = Number(page.dataset.page === 'host' ? 1 : 0) === boardPage
+    page.classList.toggle('on', on)
+    page.toggleAttribute('inert', !on)
+  })
+  document.querySelectorAll('#page-dots button').forEach(btn => {
+    btn.setAttribute('aria-current', Number(btn.dataset.page) === boardPage ? 'true' : 'false')
+  })
+}
+
+function bindPager() {
+  const pager = document.getElementById('pager')
+  const start = { x: 0, y: 0, t: 0, skip: false, dragging: false }
+  applyBoardPage(Number(sessionStorage.getItem(PAGE_KEY) || 0) ? 1 : 0, 0, false)
+  document.getElementById('page-dots').addEventListener('click', event => {
+    const btn = event.target.closest('[data-page]')
+    if (btn) applyBoardPage(Number(btn.dataset.page))
+  })
+  const pickChart = event => {
+    const btn = event.target.closest('[data-chart]')
+    if (!btn) return
+    event.stopPropagation()
+    setHostChart(btn.dataset.chart)
+  }
+  document.getElementById('host-tabs').addEventListener('click', pickChart)
+  document.getElementById('host-tabs').addEventListener('pointerup', pickChart)
+  document.getElementById('host-range').addEventListener('click', event => {
+    const btn = event.target.closest('[data-range]')
+    if (!btn || btn.dataset.range === trafficRange) return
+    trafficRange = btn.dataset.range
+    jumpTrafficNow()
+    refreshTraffic().catch(() => {})
+  })
+  document.getElementById('host-period-prev').addEventListener('click', () => shiftTraffic(-1))
+  document.getElementById('host-period-next').addEventListener('click', () => shiftTraffic(1))
+  document.getElementById('host-period-now').addEventListener('click', () => {
+    jumpTrafficNow()
+    refreshTraffic().catch(() => {})
+  })
+  document.getElementById('host-proxy-on').addEventListener('click', () => { setProxy(true).catch(() => {}) })
+  document.getElementById('host-proxy-off').addEventListener('click', () => { setProxy(false).catch(() => {}) })
+  bindTrafficTip()
+  bindFanCurve()
+  pager.addEventListener('touchstart', event => {
+    if (event.touches.length !== 1) return
+    const point = event.touches[0]
+    start.x = point.clientX
+    start.y = point.clientY
+    start.t = Date.now()
+    start.skip = swipeIgnored(event.target)
+    start.dragging = !start.skip
+  }, { passive: true })
+  pager.addEventListener('touchmove', event => {
+    if (!start.dragging || event.touches.length !== 1) return
+    const point = event.touches[0]
+    const dx = point.clientX - start.x
+    const dy = point.clientY - start.y
+    if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 12) {
+      start.dragging = false
+      applyBoardPage(boardPage, 0, true)
+      return
+    }
+    if (Math.abs(dx) < 8) return
+    applyBoardPage(boardPage, dx, false)
+  }, { passive: true })
+  const finish = event => {
+    if (!start.dragging) return
+    start.dragging = false
+    const point = event.changedTouches?.[0]
+    const dx = point ? point.clientX - start.x : 0
+    const dt = Math.max(1, Date.now() - start.t)
+    const velocity = dx / dt
+    const threshold = Math.min(120, window.innerWidth * 0.12)
+    let next = boardPage
+    if (dx < -threshold || velocity < -0.45) next = boardPage + 1
+    if (dx > threshold || velocity > 0.45) next = boardPage - 1
+    applyBoardPage(next)
+  }
+  pager.addEventListener('touchend', finish, { passive: true })
+  pager.addEventListener('touchcancel', finish, { passive: true })
+}
+
 async function boot() {
   lockPageZoom()
   if (isStandalone()) document.documentElement.classList.add('standalone')
@@ -1674,8 +2511,20 @@ async function boot() {
     }
     if (event.target.closest('.pick')) choosePlace(place).catch(() => {})
   })
+  jumpTrafficNow()
+  bindPager()
+  showCachedTraffic()
   tick()
   setInterval(tick, 250)
+  refreshHost().catch(() => {})
+  refreshTraffic().catch(() => {})
+  refreshProxy().catch(() => {})
+  refreshFan().catch(() => {})
+  pingMac().catch(() => {})
+  setInterval(() => { refreshHost().catch(() => {}) }, 2000)
+  setInterval(() => { refreshTraffic().catch(() => {}) }, 5000)
+  setInterval(() => { refreshProxy().catch(() => {}) }, 2000)
+  setInterval(() => { if (fanDrag == null) refreshFan().catch(() => {}) }, 2000)
   try { await refresh() } catch {}
   setInterval(() => { refresh().catch(() => {}) }, 60 * 1000)
   try { await navigator.wakeLock?.request('screen') } catch {}

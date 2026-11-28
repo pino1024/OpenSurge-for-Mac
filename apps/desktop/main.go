@@ -73,6 +73,13 @@ func main() {
 	host.status = menustatus.New(host.readMenuStatus, host.menuStatusChanged)
 	host.displayRestore = displays.New(directory)
 	host.landash = landash.New(directory)
+	landash.SetHostSource(host.landashHost)
+	landash.SetControl(landash.Control{
+		TrafficHistory: host.landashTrafficHistory,
+		Proxy:          host.landashProxy,
+		SetProxy:       host.landashSetProxy,
+		DownloadRate:   host.landashDownloadRate,
+	})
 	lifetime, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	assets, err := desktopserver.New(webui.FS(), host.client, host.actions())

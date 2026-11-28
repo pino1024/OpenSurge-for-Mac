@@ -76,7 +76,7 @@ Changes relative to upstream:
 - Network details and Open Dashboard live under ··· settings so the main tray stays shorter
 - The tray traffic chart totals all proxy downloads by minute, hour, day, or month, archived locally (24 hours of minutes, 3 months of hours, 10 years of days/months); download is a live rate, periods are selectable, and switching ranges jumps back to now
 - While the app is running, ⌘⇧A captures a selected screen area
-- A LAN dashboard on `0.0.0.0:8788` is a living-room iPad clock and weather board; settings can add solar/lunar repeating events with alarms, the list can edit or delete them, and the footer scrolls events and major holidays within 60 days
+- A LAN dashboard on `0.0.0.0:8788` is a living-room iPad board: swipe between the clock/weather page and a host-status page (meter rings, CPU/GPU/traffic/fan, and the proxy switch, matching the tray); Mac sleep/lock returns to the clock, wake/unlock returns to host status; traffic archives are packed from this Mac so the iPad can cache them and refresh live; settings can add solar/lunar repeating events with alarms, the list can edit or delete them, and the footer scrolls events and major holidays within 60 days
 
 <details>
   <summary><strong>OpenSurge in 10 images</strong></summary>

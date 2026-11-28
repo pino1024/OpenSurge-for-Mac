@@ -12,9 +12,12 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/icon-180.png">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/styles.css?v=pack4">
 </head>
 <body>
+  <div class="pager" id="pager">
+  <div class="pager-track" id="pager-track">
+  <div class="page on" data-page="board">
   <main class="board">
     <section class="clock-card">
       <div class="clock-top">
@@ -73,6 +76,98 @@
       </div>
     </div>
   </main>
+  </div>
+  <div class="page" data-page="host">
+    <section class="host-page" id="host-page">
+      <div class="host-ring-row" id="host-rings"></div>
+      <div class="host-info-bar">
+        <div class="host-info-cell">
+          <svg class="host-info-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 2v8M3.5 7.5 6 10l2.5-2.5" /></svg>
+          <strong id="host-down">—</strong>
+        </div>
+        <div class="host-info-cell">
+          <svg class="host-info-icon host-fan-icon" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="1.1" /><path d="M6 3.2c1.4 0 2.1.9 2.4 1.6-.8.2-1.5.1-2.4-.4C5.1 3.9 5.2 3.2 6 3.2Zm2.8 2.8c.7.9.4 2.1-.2 2.8-.6-.6-1.1-1.1-.8-2.2.2-1 .8-1.1 1-1.2ZM3.2 6c0-1.4.9-2.1 1.6-2.4.2.8.1 1.5-.4 2.4-.5.9-1.2.8-1.2 0Zm2.8 2.8c-.9.7-2.1.4-2.8-.2.6-.6 1.1-1.1 2.2-.8 1 .2 1.1.8 1.2 1Z" /></svg>
+          <strong id="host-fan">—</strong>
+        </div>
+      </div>
+      <div class="host-chart-head">
+        <span id="host-chart-title">本机状态</span>
+        <div class="host-tabs" id="host-tabs" role="group" aria-label="图表内容">
+          <button type="button" data-chart="cpu" aria-pressed="true">CPU</button>
+          <button type="button" data-chart="gpu" aria-pressed="false">GPU</button>
+          <button type="button" data-chart="traffic" aria-pressed="false">流量</button>
+          <button type="button" data-chart="fan" aria-pressed="false">风扇</button>
+        </div>
+      </div>
+      <div class="host-chart on" id="host-chart-cpu">
+        <div class="cpu-bars" id="host-cores"></div>
+        <div class="cpu-groups" id="host-groups"></div>
+      </div>
+      <div class="host-chart" id="host-chart-gpu" hidden>
+        <div class="cpu-bars named" id="host-gpu-bars"></div>
+        <p class="host-fan-caption" id="host-gpu-empty" hidden>正在采样 GPU…</p>
+      </div>
+      <div class="host-chart" id="host-chart-traffic" hidden>
+        <div class="host-traffic-rates">
+          <div><span><i class="download-key"></i>下载</span><strong id="host-traffic-rate">—</strong></div>
+          <div><span><i class="download-key"></i><em id="host-traffic-period-label">当日</em></span><strong id="host-traffic-total">—</strong></div>
+        </div>
+        <div class="host-chart-frame">
+          <div class="host-chart-y" id="host-traffic-y" aria-hidden="true"></div>
+          <div class="host-chart-plot" id="host-traffic-plot" role="img" aria-label="所有代理下载流量">
+            <div class="host-chart-scale">
+              <div class="host-chart-peak" id="host-traffic-peak" hidden></div>
+              <div class="host-chart-bars" id="host-traffic-bars"></div>
+              <div class="host-chart-tip" id="host-traffic-tip" hidden></div>
+            </div>
+          </div>
+        </div>
+        <div class="host-traffic-caption">
+          <p id="host-traffic-status">正在读取流量统计…</p>
+          <div class="host-traffic-actions">
+            <div class="host-period-picker">
+              <button type="button" id="host-period-prev" aria-label="上一段">‹</button>
+              <span id="host-period-value">—</span>
+              <button type="button" id="host-period-next" aria-label="下一段">›</button>
+              <button type="button" id="host-period-now">现在</button>
+            </div>
+            <div class="host-range-switch" id="host-range" role="group" aria-label="统计周期">
+              <button type="button" data-range="minute">分钟</button>
+              <button type="button" data-range="hour" aria-pressed="true">小时</button>
+              <button type="button" data-range="day">天</button>
+              <button type="button" data-range="month">月</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="host-chart" id="host-chart-fan" hidden>
+        <label class="fan-row">
+          <span>策略生效<small>关闭后交回系统。</small></span>
+          <input type="checkbox" role="switch" id="host-fan-enabled" aria-label="策略生效">
+        </label>
+        <svg class="fan-curve-chart" id="host-fan-svg" viewBox="0 0 320 132" role="img" aria-label="风扇调控"></svg>
+        <p class="host-fan-caption" id="host-fan-caption">正在采样风扇…</p>
+        <p class="host-fan-error" id="host-fan-error" hidden></p>
+      </div>
+      <div class="host-proxy" id="host-proxy">
+        <div class="host-proxy-main">
+          <span class="host-proxy-icon" aria-hidden="true"><svg viewBox="0 0 18 18"><circle cx="9" cy="9" r="6.2" /><path d="M2.8 9h12.4M9 2.8c2.2 2.2 3.4 4.2 3.4 6.2s-1.2 4-3.4 6.2C6.8 13 5.6 11 5.6 9s1.2-4 3.4-6.2Z" /></svg></span>
+          <span class="host-proxy-copy"><strong>代理</strong><small id="host-proxy-state">正在读取…</small></span>
+        </div>
+        <div class="host-proxy-sides" role="group" aria-label="代理">
+          <button type="button" id="host-proxy-on">开启</button>
+          <button type="button" id="host-proxy-off">关闭</button>
+        </div>
+      </div>
+      <p class="host-proxy-error" id="host-proxy-error" hidden></p>
+    </section>
+  </div>
+  </div>
+  </div>
+  <div class="page-dots" id="page-dots">
+    <button type="button" data-page="0" aria-label="看板" aria-current="true"></button>
+    <button type="button" data-page="1" aria-label="本机状态"></button>
+  </div>
   <div class="city-sheet" id="city-sheet" hidden>
     <div class="city-sheet-card">
       <div class="city-sheet-head">
@@ -260,6 +355,6 @@
     <p id="alarm-ring-text">闹铃</p>
     <button type="button" id="alarm-stop">关闭</button>
   </div>
-  <script src="/app.js" type="module"></script>
+  <script src="/app.js?v=pack4"></script>
 </body>
 </html>

@@ -125,6 +125,9 @@ func (s *Server) start() error {
 	s.http = srv
 	s.lastErr = ""
 	s.mu.Unlock()
+	startHostSampler()
+	startTrafficPacker()
+	startScreenLockWatch()
 	go func() {
 		err := srv.Serve(ln)
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -144,6 +147,8 @@ func (s *Server) stop() {
 	s.http = nil
 	s.ln = nil
 	s.mu.Unlock()
+	stopHostSampler()
+	stopTrafficPacker()
 	if srv == nil {
 		return
 	}

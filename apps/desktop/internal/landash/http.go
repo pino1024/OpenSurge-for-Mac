@@ -1,6 +1,7 @@
 package landash
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"io/fs"
@@ -8,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"open-mihomo-gateway/apps/desktop/internal/fan"
 )
 
 //go:embed web
@@ -23,14 +26,27 @@ func (s *Server) handler() http.Handler {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		switch r.URL.Path {
 		case "/api/health":
-			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "locked": screenLocked()})
 		case "/api/geo":
 			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "results": searchPlaces(r.URL.Query().Get("q"))})
 		case "/api/state":
 			s.writeState(w, r)
 		case "/api/calendar":
 			s.writeCalendar(w, r)
+		case "/api/host":
+			writeJSON(w, http.StatusOK, currentHost())
+		case "/api/traffic":
+			s.writeTraffic(w, r)
+		case "/api/proxy":
+			s.writeProxy(w, r)
+		case "/api/fan":
+			s.writeFan(w, r)
 		default:
+			if r.URL.Path == "/" && r.URL.RawQuery == "" {
+				http.Redirect(w, r, "/?v=pack4", http.StatusFound)
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
 			files.ServeHTTP(w, r)
 		}
 	})
@@ -105,6 +121,87 @@ func (s *Server) writeCalendar(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("dash") == "1" {
 		out.Events = collapseDashSeries(out.Events)
 	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) writeTraffic(w http.ResponseWriter, r *http.Request) {
+	kind := strings.TrimSpace(r.URL.Query().Get("range"))
+	if kind == "" {
+		kind = "hour"
+	}
+	writeJSON(w, http.StatusOK, trafficFor(kind, strings.TrimSpace(r.URL.Query().Get("at"))))
+}
+
+func (s *Server) writeProxy(w http.ResponseWriter, r *http.Request) {
+	c := currentControl()
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+	if r.Method == http.MethodPost {
+		r.Body = http.MaxBytesReader(w, r.Body, 1024)
+		var payload struct {
+			Enabled *bool `json:"enabled"`
+		}
+		if json.NewDecoder(r.Body).Decode(&payload) != nil || payload.Enabled == nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "bad_json"})
+			return
+		}
+		if c.SetProxy == nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "unavailable"})
+			return
+		}
+		raw, err := c.SetProxy(ctx, *payload.Enabled)
+		writeControlJSON(w, raw, err)
+		return
+	}
+	if c.Proxy == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "unavailable"})
+		return
+	}
+	raw, err := c.Proxy(ctx)
+	writeControlJSON(w, raw, err)
+}
+
+func (s *Server) writeFan(w http.ResponseWriter, r *http.Request) {
+	path, err := fan.Path()
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "unavailable"})
+		return
+	}
+	if r.Method == http.MethodPost {
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		var payload fan.Config
+		if json.NewDecoder(r.Body).Decode(&payload) != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "bad_json"})
+			return
+		}
+		if err := fan.Save(path, payload); err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+	}
+	cfg, err := fan.Load(path)
+	if err != nil {
+		cfg = fan.Default()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"visible": cfg.Visible,
+		"enabled": cfg.Enabled,
+		"points":  cfg.Points,
+	})
+}
+
+func writeControlJSON(w http.ResponseWriter, raw json.RawMessage, err error) {
+	if err != nil || len(raw) == 0 {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "unavailable"})
+		return
+	}
+	var out map[string]any
+	if json.Unmarshal(raw, &out) != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "unavailable"})
+		return
+	}
+	out["ok"] = true
 	writeJSON(w, http.StatusOK, out)
 }
 

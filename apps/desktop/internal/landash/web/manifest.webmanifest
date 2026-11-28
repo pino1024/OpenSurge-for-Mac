@@ -1,7 +1,7 @@
 {
   "name": "客厅看板",
   "short_name": "看板",
-  "start_url": "/",
+  "start_url": "/?v=pack4",
   "display": "fullscreen",
   "background_color": "#11140f",
   "theme_color": "#11140f",

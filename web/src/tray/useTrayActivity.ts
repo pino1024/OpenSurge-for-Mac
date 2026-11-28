@@ -38,10 +38,13 @@ export function useTrayActivity(gateway?: string, range: TrafficVolumeRange = 'h
     let active = true
     const stopVolume = watchVisibleRefresh(async () => {
       try {
-        const volume = await api.trafficHistory(range, at || undefined)
+        const volume = await Promise.race([
+          api.trafficHistory(range, at || undefined),
+          new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error('timeout')), 4000)),
+        ])
         if (active) setActivity(current => ({ ...current, volume, volumeFailed: false }))
       } catch {
-        if (active) setActivity(current => ({ ...current, volume: null, volumeFailed: true }))
+        if (active) setActivity(current => ({ ...current, volumeFailed: true }))
       }
     }, 5_000)
     return () => { active = false; stopVolume() }

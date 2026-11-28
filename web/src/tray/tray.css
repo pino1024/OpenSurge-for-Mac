@@ -105,17 +105,22 @@ button.tray-action-main:hover:not(:disabled), .tray-action-side:hover:not(:disab
 .tray-traffic-caption .tray-caption { margin: 0; }
 .tray-rates { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .tray-rates-host { display: flex; flex-direction: column; gap: 6px; }
-.tray-stat-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; border-radius: 10px; background: var(--tray-card); overflow: hidden; }
-.tray-stat { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 0; margin: 0; padding: 7px 2px 6px; }
-.tray-stat + .tray-stat { box-shadow: inset 1px 0 0 var(--tray-separator); }
-.tray-stat-name { display: block; font-size: 9px; font-weight: 600; letter-spacing: .25px; line-height: 1; white-space: nowrap; color: var(--tray-secondary); }
-.tray-stat-value { display: block; font-size: 15px; font-weight: 600; letter-spacing: -.4px; font-variant-numeric: tabular-nums; line-height: 1.1; margin: 0; }
-.tray-stat input[role="switch"] { width: 18px; height: 11px; padding: 1px; flex: none; }
-.tray-stat input[role="switch"]::before { width: 7px; height: 7px; }
-.tray-stat input[role="switch"]:checked::before { transform: translateX(7px); }
-.tray-rates-host .tray-info-cell input[role="switch"] { width: 20px; height: 12px; padding: 1px; flex: none; }
-.tray-rates-host .tray-info-cell input[role="switch"]::before { width: 8px; height: 8px; }
-.tray-rates-host .tray-info-cell input[role="switch"]:checked::before { transform: translateX(8px); }
+.tray-ring-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.tray-ring-card { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; margin: 0; padding: 6px 4px 8px; border-radius: 13px; background: var(--tray-card); }
+.tray-ring-wrap { position: relative; width: 100%; max-width: 72px; aspect-ratio: 1; }
+.tray-ring { width: 100%; height: 100%; display: block; overflow: visible; }
+.tray-ring-track, .tray-ring-value { fill: none; stroke-width: 8.8; stroke-linecap: round; }
+.tray-ring-track { stroke: color-mix(in srgb, var(--tray-label, #fff) 12%, transparent); }
+.tray-ring-value { stroke: currentColor; }
+.tray-rates-host .tray-ring-top { position: absolute; display: block; left: 0; right: 0; top: 14%; text-align: center; font-size: 11px; font-weight: 400; font-variant-numeric: tabular-nums; color: var(--tray-label, #f2f2f2); line-height: 1; }
+.tray-rates-host .tray-ring-center { position: absolute; display: block; left: 0; right: 0; top: 38%; text-align: center; font-size: 20px; font-weight: 400; font-variant-numeric: tabular-nums; color: var(--tray-label, #f2f2f2); line-height: 1; letter-spacing: -.6px; }
+.tray-rates-host .tray-ring-center.compact { font-size: 16px; top: 40%; }
+.tray-rates-host .tray-ring-center small { font-size: 50%; font-weight: 400; vertical-align: super; margin-left: 1px; }
+.tray-rates-host .tray-meter-head { position: absolute; display: flex; justify-content: center; align-items: center; gap: 4px; left: 0; right: 0; top: 78%; bottom: auto; }
+.tray-rates-host .tray-meter-name { display: block; font-size: 11px; font-weight: 400; line-height: 1.2; white-space: nowrap; color: var(--tray-secondary); margin: 0; text-align: center; }
+.tray-rates-host input[role="switch"] { width: 20px; height: 12px; padding: 1px; flex: none; }
+.tray-rates-host input[role="switch"]::before { width: 8px; height: 8px; }
+.tray-rates-host input[role="switch"]:checked::before { transform: translateX(8px); }
 .tray-info-bar { display: flex; align-items: center; min-height: 28px; border-radius: 10px; background: var(--tray-card); overflow: hidden; }
 .tray-info-cell { display: flex; align-items: center; justify-content: center; gap: 5px; flex: 1; min-width: 0; margin: 0; padding: 0 6px; height: 28px; }
 .tray-info-cell + .tray-info-cell { border-left: 1px solid var(--tray-separator); }

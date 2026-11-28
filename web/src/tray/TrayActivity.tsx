@@ -58,12 +58,52 @@ function compactDisk(bytes: number) {
   return gb >= 10 ? `${Math.round(gb)}GB` : `${gb.toFixed(1)}GB`
 }
 
-function MeterStat({ name, value, title, checked, label, disabled, onChange }: { name: string; value: string; title?: string; checked?: boolean; label?: string; disabled?: boolean; onChange?: (next: boolean) => void }) {
+const RING_CX = 59.5
+const RING_CY = 61.48715261785473
+const RING_R = 51.5
+const RING_START = 148.69008689281117 * Math.PI / 180
+const RING_SWEEP = 242.6198262143777 * Math.PI / 180
+const RING_TOP_GAP = 64
+
+function ringPoint(progress: number) {
+  const angle = RING_START + RING_SWEEP * progress
+  return { x: RING_CX + RING_R * Math.cos(angle), y: RING_CY + RING_R * Math.sin(angle) }
+}
+
+function ringSegment(from: number, to: number) {
+  const start = Math.max(0, Math.min(1, from))
+  const end = Math.max(0, Math.min(1, to))
+  if (end <= start) return ''
+  const p0 = ringPoint(start)
+  const p1 = ringPoint(end)
+  const large = RING_SWEEP * (end - start) > Math.PI ? 1 : 0
+  return `M ${p0.x} ${p0.y} A ${RING_R} ${RING_R} 0 ${large} 1 ${p1.x} ${p1.y}`
+}
+
+function ringPath(from: number, to: number) {
+  const gap = Math.min(1, Math.max(0, RING_TOP_GAP / (RING_R * RING_SWEEP)))
+  const gapStart = (1 - gap) / 2
+  const gapEnd = gapStart + gap
+  return [ringSegment(from, Math.min(to, gapStart)), ringSegment(Math.max(from, gapEnd), to)].filter(Boolean).join(' ')
+}
+
+function MeterRing({ name, color, progress, top, center, compact, checked, label, disabled, onChange }: { name: string; color: string; progress: number; top: string; center: string; compact?: boolean; checked?: boolean; label?: string; disabled?: boolean; onChange?: (value: boolean) => void }) {
+  const degree = center.endsWith('°') && center.length > 1
   const Tag = label ? 'label' : 'div'
-  return <Tag className="tray-meter tray-stat" title={title}>
-    <span className="tray-stat-name">{name}</span>
-    <strong className="tray-stat-value">{value}</strong>
-    {label && <input type="checkbox" role="switch" aria-label={label} checked={checked} disabled={disabled} onChange={event => onChange?.(event.target.checked)} />}
+  const fill = ringPath(0, Math.max(0, Math.min(1, progress)))
+  return <Tag className="tray-meter tray-ring-card">
+    <span className="tray-ring-wrap">
+      <svg className="tray-ring" viewBox="0 0 120 120" aria-hidden="true">
+        <path className="tray-ring-track" d={ringPath(0, 1)} />
+        {fill && <path className="tray-ring-value" d={fill} style={{ color }} />}
+      </svg>
+      <span className="tray-ring-top">{top}</span>
+      <span className={`tray-ring-center${compact ? ' compact' : ''}${degree ? ' degree' : ''}`}>{degree ? center.slice(0, -1) : center}{degree && <small>°</small>}</span>
+      <span className="tray-meter-head">
+        <span className="tray-meter-name">{name}</span>
+        {label && <input type="checkbox" role="switch" aria-label={label} checked={checked} disabled={disabled} onChange={event => onChange?.(event.target.checked)} />}
+      </span>
+    </span>
   </Tag>
 }
 
@@ -75,18 +115,22 @@ export function HostMetersRow({ meters, metrics, metricsReady, onMetricChange }:
   const diskUsed = meters.disk_used > 0 ? meters.disk_used : meters.disk_ok && meters.disk_total > 0 ? meters.disk_total * meters.disk / 100 : 0
   return <>
     <div className="tray-rates tray-rates-host" role="group" aria-label={t('菜单栏指标')}>
-      <div className="tray-stat-row">
-        <MeterStat name="CPU" value={formatPercent(meters.cpu_ok, meters.cpu)} title={`CPU ${formatPercent(meters.cpu_ok, meters.cpu)}${cpuTemp !== '—' ? ` · ${cpuTemp}` : ''}`} checked={metrics.cpu} label={t('CPU 占用')} disabled={!metricsReady} onChange={value => onMetricChange?.('cpu', value)} />
-        <MeterStat name="GPU" value={formatPercent(meters.gpu_ok, meters.gpu)} title={`GPU ${formatPercent(meters.gpu_ok, meters.gpu)}${gpuTemp !== '—' ? ` · ${gpuTemp}` : ''}`} checked={metrics.gpu} label={t('GPU 占用')} disabled={!metricsReady} onChange={value => onMetricChange?.('gpu', value)} />
-        <MeterStat name="RAM" value={formatPercent(meters.memory_ok, meters.memory)} title={`${t('内存')} ${formatPercent(meters.memory_ok, meters.memory)} · ${compactMemory(memoryUsed)}`} checked={metrics.memory} label={t('内存占用')} disabled={!metricsReady} onChange={value => onMetricChange?.('memory', value)} />
-        <MeterStat name="SSD" value={formatPercent(meters.disk_ok, meters.disk)} title={`${t('磁盘')} ${formatPercent(meters.disk_ok, meters.disk)} · ${compactDisk(diskUsed)}`} checked={metrics.disk} label={t('磁盘占用')} disabled={!metricsReady} onChange={value => onMetricChange?.('disk', value)} />
-        <MeterStat name={t('温度')} value={cpuTemp} title={`${t('温度')} ${cpuTemp}`} checked={metrics.temperature} label={t('CPU 温度')} disabled={!metricsReady} onChange={value => onMetricChange?.('temperature', value)} />
+      <div className="tray-ring-row">
+        <MeterRing name="CPU" color="var(--ring-cpu)" progress={meters.cpu_ok ? meters.cpu / 100 : 0} top={formatPercent(meters.cpu_ok, meters.cpu)} center={cpuTemp} checked={metrics.cpu} label={t('CPU 占用')} disabled={!metricsReady} onChange={value => onMetricChange?.('cpu', value)} />
+        <MeterRing name="GPU" color="var(--ring-gpu)" progress={meters.gpu_ok ? meters.gpu / 100 : 0} top={formatPercent(meters.gpu_ok, meters.gpu)} center={gpuTemp} checked={metrics.gpu} label={t('GPU 占用')} disabled={!metricsReady} onChange={value => onMetricChange?.('gpu', value)} />
+        <MeterRing name="RAM" color="var(--ring-ram)" progress={meters.memory_ok ? meters.memory / 100 : 0} top={formatPercent(meters.memory_ok, meters.memory)} center={compactMemory(memoryUsed)} compact checked={metrics.memory} label={t('内存占用')} disabled={!metricsReady} onChange={value => onMetricChange?.('memory', value)} />
+        <MeterRing name="SSD" color="var(--ring-ssd)" progress={meters.disk_ok ? meters.disk / 100 : 0} top={formatPercent(meters.disk_ok, meters.disk)} center={compactDisk(diskUsed)} compact checked={metrics.disk} label={t('磁盘占用')} disabled={!metricsReady} onChange={value => onMetricChange?.('disk', value)} />
       </div>
       <div className="tray-info-bar">
         <label className="tray-meter tray-info-cell">
           <svg className="tray-info-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 2v8M3.5 7.5 6 10l2.5-2.5" /></svg>
           <strong>{meters.download_ok ? formatMeterRate(meters.download) : '—'}</strong>
           <input type="checkbox" role="switch" aria-label={t('下行速率')} checked={metrics.download} disabled={!metricsReady} onChange={event => onMetricChange?.('download', event.target.checked)} />
+        </label>
+        <label className="tray-meter tray-info-cell">
+          <svg className="tray-info-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 2.5v6.2M4.7 9.4h2.6M6 2.5c.7 0 1.2.5 1.2 1.1v2.2c0 .6-.5 1.1-1.2 1.1s-1.2-.5-1.2-1.1V3.6c0-.6.5-1.1 1.2-1.1Z" /></svg>
+          <strong>{cpuTemp}</strong>
+          <input type="checkbox" role="switch" aria-label={t('CPU 温度')} checked={metrics.temperature} disabled={!metricsReady} onChange={event => onMetricChange?.('temperature', event.target.checked)} />
         </label>
         <label className="tray-meter tray-info-cell">
           <svg className="tray-info-icon tray-fan-icon" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="1.1" /><path d="M6 3.2c1.4 0 2.1.9 2.4 1.6-.8.2-1.5.1-2.4-.4C5.1 3.9 5.2 3.2 6 3.2Zm2.8 2.8c.7.9.4 2.1-.2 2.8-.6-.6-1.1-1.1-.8-2.2.2-1 .8-1.1 1-1.2ZM3.2 6c0-1.4.9-2.1 1.6-2.4.2.8.1 1.5-.4 2.4-.5.9-1.2.8-1.2 0Zm2.8 2.8c-.9.7-2.1.4-2.8-.2.6-.6 1.1-1.1 2.2-.8 1 .2 1.1.8 1.2 1Z" /></svg>

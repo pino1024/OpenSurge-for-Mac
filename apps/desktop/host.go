@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -303,4 +306,46 @@ func (h *desktopHost) setMenu(english bool) {
 	if h.tray != nil {
 		h.tray.SetMenu(h.trayMenu(english))
 	}
+}
+
+func (h *desktopHost) landashTrafficHistory(ctx context.Context, kind, at string) (json.RawMessage, error) {
+	if kind == "" {
+		kind = "hour"
+	}
+	query := url.Values{"range": {kind}}
+	if strings.TrimSpace(at) != "" {
+		query.Set("at", at)
+	}
+	var raw json.RawMessage
+	err := h.client.ReadJSON(ctx, "/api/v1/traffic-history?"+query.Encode(), &raw)
+	return raw, err
+}
+
+func (h *desktopHost) landashProxy(ctx context.Context) (json.RawMessage, error) {
+	var raw json.RawMessage
+	err := h.client.ReadJSON(ctx, "/api/v1/proxy-enabled", &raw)
+	return raw, err
+}
+
+func (h *desktopHost) landashSetProxy(ctx context.Context, enabled bool) (json.RawMessage, error) {
+	var raw json.RawMessage
+	err := h.client.WriteJSON(ctx, http.MethodPost, "/api/v1/proxy-enabled", map[string]any{"enabled": enabled}, &raw)
+	return raw, err
+}
+
+func (h *desktopHost) landashDownloadRate(ctx context.Context) int64 {
+	return h.activity.Snapshot().GatewayDownload
+}
+
+func (h *desktopHost) landashHost() landash.HostSnapshot {
+	raw, err := json.Marshal(h.hostMeters())
+	if err != nil {
+		return landash.HostSnapshot{OK: false, Cores: []float64{}, CoreTemps: []float64{}, DownloadHist: []int64{}}
+	}
+	var out landash.HostSnapshot
+	if json.Unmarshal(raw, &out) != nil {
+		return landash.HostSnapshot{OK: false, Cores: []float64{}, CoreTemps: []float64{}, DownloadHist: []int64{}}
+	}
+	out.OK = out.CPUOK || out.MemoryOK || out.DownloadOK || out.GPUOK
+	return out
 }
