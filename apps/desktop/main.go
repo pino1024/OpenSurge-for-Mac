@@ -171,6 +171,13 @@ func main() {
 		go func() {
 			time.Sleep(200 * time.Millisecond)
 			native.RegisterScreenshotHotKey()
+			native.RegisterBoardHotKey(func(dir int) {
+				if dir <= 0 {
+					landash.AdvanceBoardPage(-1)
+				} else {
+					landash.AdvanceBoardPage(1)
+				}
+			})
 		}()
 		host.mu.Lock()
 		language := host.language

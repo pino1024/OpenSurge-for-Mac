@@ -286,6 +286,8 @@ func (h *desktopHost) setMenu(english bool) {
 	view := menu.AddSubmenu(t("显示", "View"))
 	view.Add(t("显示主窗口", "Show Main Window")).OnClick(func(*application.Context) { h.show("") })
 	view.Add(t("显示菜单栏面板", "Show Menu Bar Panel")).SetAccelerator("CmdOrCtrl+Shift+m").OnClick(func(*application.Context) { h.showTray() })
+	view.Add(t("客厅看板上一页", "Living-room previous")).SetAccelerator("CmdOrCtrl+Shift+Left").OnClick(func(*application.Context) { landash.AdvanceBoardPage(-1) })
+	view.Add(t("客厅看板下一页", "Living-room next")).SetAccelerator("CmdOrCtrl+Shift+Right").OnClick(func(*application.Context) { landash.AdvanceBoardPage(1) })
 	view.Add(t("截屏", "Screenshot")).OnClick(func(*application.Context) { native.CaptureScreenshot() })
 	for i, page := range []struct{ path, zh, en string }{
 		{"dashboard", "总览", "Overview"}, {"network", "网络设置", "Network Settings"}, {"sources", "代理与规则源", "Sources"}, {"devices", "设备", "Devices"},

@@ -2212,6 +2212,7 @@ async function refreshHost() {
 let macPresent = null
 let macMisses = 0
 let macWatchTimer = 0
+let boardSeq = -1
 
 async function pingMac() {
   const ctrl = new AbortController()
@@ -2229,7 +2230,11 @@ async function pingMac() {
     } else {
       const resumed = macPresent === false
       macPresent = true
-      if (resumed) applyBoardPage(1)
+      const seq = Number(data.page_seq)
+      if (Number.isFinite(seq) && seq > 0 && seq !== boardSeq) {
+        boardSeq = seq
+        applyBoardPage(Number(data.page) ? 1 : 0)
+      } else if (resumed) applyBoardPage(1)
     }
   } catch {
     macMisses += 1
@@ -2239,7 +2244,7 @@ async function pingMac() {
     }
   } finally {
     clearTimeout(timer)
-    macWatchTimer = window.setTimeout(() => { pingMac().catch(() => {}) }, macPresent === false ? 800 : 2000)
+    macWatchTimer = window.setTimeout(() => { pingMac().catch(() => {}) }, 400)
   }
 }
 
@@ -2247,8 +2252,13 @@ function swipeIgnored(target) {
   return Boolean(target.closest?.('button, a, input, textarea, select, label, .hours, .days, .host-tabs, .host-chart-head, .host-chart-plot, .host-traffic-caption, .host-range-switch, .host-period-picker, .fan-curve-chart, .host-proxy, .city-sheet, .alarm-ring'))
 }
 
+function wrapBoardPage(next) {
+  const n = 2
+  return ((Number(next) % n) + n) % n
+}
+
 function applyBoardPage(next, offset = 0, animate = true) {
-  boardPage = Math.max(0, Math.min(1, next))
+  boardPage = wrapBoardPage(next)
   sessionStorage.setItem(PAGE_KEY, String(boardPage))
   const track = document.getElementById('pager-track')
   track.style.transition = animate ? '' : 'none'

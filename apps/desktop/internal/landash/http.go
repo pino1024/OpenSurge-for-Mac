@@ -26,7 +26,8 @@ func (s *Server) handler() http.Handler {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		switch r.URL.Path {
 		case "/api/health":
-			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "locked": screenLocked()})
+			page, seq := boardView()
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "locked": screenLocked(), "page": page, "page_seq": seq})
 		case "/api/geo":
 			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "results": searchPlaces(r.URL.Query().Get("q"))})
 		case "/api/state":
@@ -43,7 +44,7 @@ func (s *Server) handler() http.Handler {
 			s.writeFan(w, r)
 		default:
 			if r.URL.Path == "/" && r.URL.RawQuery == "" {
-				http.Redirect(w, r, "/?v=pack4", http.StatusFound)
+				http.Redirect(w, r, "/?v=pack6", http.StatusFound)
 				return
 			}
 			w.Header().Set("Cache-Control", "no-store")
