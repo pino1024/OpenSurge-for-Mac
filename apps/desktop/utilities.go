@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"open-mihomo-gateway/apps/desktop/internal/controlclient"
+	"open-mihomo-gateway/apps/desktop/internal/landash"
 	"open-mihomo-gateway/apps/desktop/internal/loginitem"
 	"open-mihomo-gateway/apps/desktop/internal/native"
 	"open-mihomo-gateway/apps/desktop/internal/updates"
@@ -17,11 +18,17 @@ type utilitySnapshot struct {
 	Login     loginitem.Snapshot `json:"login"`
 	Update    updates.Snapshot   `json:"update"`
 	Uninstall string             `json:"uninstall"`
+	Landash   landash.Snapshot   `json:"landash"`
 }
 
 func (h *desktopHost) utilities() any {
-	return utilitySnapshot{Login: h.login.Snapshot(), Update: h.updates.Snapshot(), Uninstall: h.uninstaller.Availability()}
+	snap := utilitySnapshot{Login: h.login.Snapshot(), Update: h.updates.Snapshot(), Uninstall: h.uninstaller.Availability()}
+	if h.landash != nil {
+		snap.Landash = h.landash.Snapshot()
+	}
+	return snap
 }
+
 func (h *desktopHost) initUtilities(installedDirectory, smoke bool) {
 	var provider loginitem.Provider
 	fetch := updates.FetchLatest

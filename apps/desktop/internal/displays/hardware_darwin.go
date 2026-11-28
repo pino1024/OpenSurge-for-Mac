@@ -4,7 +4,7 @@ package displays
 
 /*
 #cgo CFLAGS: -x objective-c -fobjc-arc -I${SRCDIR}
-#cgo LDFLAGS: -framework Cocoa -framework CoreGraphics
+#cgo LDFLAGS: -framework Cocoa -framework CoreGraphics -framework ApplicationServices
 #include "hardware_darwin.h"
 */
 import "C"
@@ -73,6 +73,18 @@ func (darwinHardware) Restore(targets []Target) error {
 func (darwinHardware) WatchWake(fn func()) {
 	wakeHandler.Store(fn)
 	C.openSurgeWatchDisplayWake()
+}
+
+func (darwinHardware) GatherOffscreen() (int, error) {
+	var moved C.int
+	switch C.openSurgeGatherOffscreenWindows(&moved) {
+	case 0:
+		return int(moved), nil
+	case 1:
+		return 0, ErrNeedAccess
+	default:
+		return 0, errors.New("无法移动屏外窗口")
+	}
 }
 
 func darwinWake() {

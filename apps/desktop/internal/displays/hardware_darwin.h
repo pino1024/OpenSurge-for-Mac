@@ -17,6 +17,7 @@ typedef struct {
 
 int openSurgeSnapshotDisplays(OpenSurgeDisplay *out, int capacity);
 int openSurgeRestoreDisplays(const OpenSurgeDisplay *displays, int count);
+int openSurgeGatherOffscreenWindows(int *moved);
 void openSurgeWatchDisplayWake(void);
 
 #endif

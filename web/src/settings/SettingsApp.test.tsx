@@ -13,7 +13,7 @@ import type { UIPreferences } from '../types'
 vi.mock('../api', () => ({ api: { uiPreferences: vi.fn(), setUIPreferences: vi.fn() } }))
 vi.mock('../components/LANAccessCard', () => ({ LANAccessCard: () => <section aria-label="LAN Management" /> }))
 vi.mock('../desktop', () => ({ isDesktop: () => true, desktopAction: vi.fn() }))
-const initial = { login: { state: 'disabled', sequence: 1, failed: false }, update: { current: 'v0.3.0-rc.1', checking: false, checked: false, failed: false, sequence: 1 }, uninstall: 'available' }
+const initial = { login: { state: 'disabled', sequence: 1, failed: false }, update: { current: 'v0.3.0-rc.1', checking: false, checked: false, failed: false, sequence: 1 }, uninstall: 'available', landash: { enabled: false, running: false } }
 const runtime: TraySnapshot = { indicator: 'stopped', sequence: 1, can_quit: true, can_uninstall: true, service_actions: true, notebook: true, status: {
  schema_version: 1, revision: 'test', gateway: 'stopped', topology: 'same_lan', lan_ip: '192.0.2.10', dhcp: 'stopped', mihomo: 'stopped', tun: 'stopped', pf_anchor: 'unloaded', forwarding: 'disabled', ipv4_takeover: 'stopped', ipv6_takeover: 'disabled', client_count: 0, drift: false, doctor_healthy: true, recovery_required: false, warnings: [], sleep_prevention: { enabled: false, active: false }, ui_preferences: { schema_version: 1, language: 'en' },
 } }
@@ -62,6 +62,25 @@ it('shares appearance and language with other windows, including System appearan
  })
  expect(document.documentElement.dataset.theme).toBe('dark')
  expect(await screen.findByRole('heading', { name: 'OpenSurge 设置' })).toBeTruthy()
+})
+
+it('toggles the living-room board without claiming success before the native result', async () => {
+ const on = { enabled: true, running: true, url: 'http://192.0.2.10:8788' }
+ let enabled = false
+ vi.mocked(desktopAction).mockImplementation(async (action, body) => {
+  if (action === 'landash') { enabled = Boolean((body as { enabled?: boolean })?.enabled); return on }
+  if (action === 'utilities') return { ...initial, landash: enabled ? on : initial.landash }
+  if (action === 'menubar-status') return runtime
+  return {}
+ })
+ render(<SettingsApp />)
+ const toggle = await screen.findByRole('switch', { name: 'Living-room board' })
+ await waitFor(() => expect((toggle as HTMLInputElement).disabled).toBe(false))
+ expect((toggle as HTMLInputElement).checked).toBe(false)
+ fireEvent.click(toggle)
+ await screen.findByText(/Board URL/)
+ expect(desktopAction).toHaveBeenCalledWith('landash', { enabled: true })
+ expect(screen.getByText(/192\.0\.2\.10:8788/)).toBeTruthy()
 })
 
 it('uses native login approval and update results without fabricating success', async () => {

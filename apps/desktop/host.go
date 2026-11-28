@@ -15,6 +15,7 @@ import (
 	"open-mihomo-gateway/apps/desktop/internal/desktopactions"
 	"open-mihomo-gateway/apps/desktop/internal/displays"
 	"open-mihomo-gateway/apps/desktop/internal/fan"
+	"open-mihomo-gateway/apps/desktop/internal/landash"
 	"open-mihomo-gateway/apps/desktop/internal/loginitem"
 	"open-mihomo-gateway/apps/desktop/internal/menustatus"
 	"open-mihomo-gateway/apps/desktop/internal/native"
@@ -46,6 +47,7 @@ type desktopHost struct {
 	loginSettings  func() error
 	uninstaller    *uninstall.Manager
 	displayRestore *displays.Manager
+	landash        *landash.Server
 }
 
 func (h *desktopHost) show(path string) {
@@ -141,6 +143,16 @@ func (h *desktopHost) actions() *desktopactions.Actions {
 			})
 		},
 		DisplayRestore: h.handleDisplayRestore,
+		SetLandash: func(enabled bool) (any, error) {
+			if h.landash == nil {
+				return landash.Snapshot{}, desktopactions.ErrFailed
+			}
+			snap := h.landash.SetEnabled(enabled)
+			if enabled && h.login != nil {
+				h.login.SetEnabled(true)
+			}
+			return snap, nil
+		},
 	}
 }
 
@@ -154,6 +166,8 @@ func displayRestoreFailure(err error) error {
 		return &desktopactions.Failure{Code: "desktop_display_not_saved"}
 	case errors.Is(err, displays.ErrChanged):
 		return &desktopactions.Failure{Code: "desktop_display_changed"}
+	case errors.Is(err, displays.ErrNeedAccess):
+		return &desktopactions.Failure{Code: "desktop_display_need_access"}
 	default:
 		return &desktopactions.Failure{Code: "desktop_display_restore_failed"}
 	}
@@ -171,6 +185,9 @@ func (h *desktopHost) handleDisplayRestore(ctx context.Context, action string) (
 		return status, displayRestoreFailure(err)
 	case "restore":
 		status, err := h.displayRestore.Restore(ctx)
+		return status, displayRestoreFailure(err)
+	case "gather":
+		status, err := h.displayRestore.Gather()
 		return status, displayRestoreFailure(err)
 	default:
 		return nil, &desktopactions.Failure{Code: "desktop_display_unavailable"}

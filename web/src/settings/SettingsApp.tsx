@@ -18,10 +18,11 @@ export function SettingsApp() {
  const [error, setError] = useState('')
  const { language, languageChanging, changeLanguage, beginLanguageRefresh } = useInterfaceLanguage(setError, false)
  const [, , preference, setPreference] = useTheme()
- const { state, busy: utilityBusy, error: utilityError, setError: setUtilityError, check, changeLogin, openLink, uninstall } = useDesktopUtilities()
+ const { state, busy: utilityBusy, error: utilityError, setError: setUtilityError, check, changeLogin, changeLandash, openLink, uninstall } = useDesktopUtilities()
  const { snapshot, busy: runtimeBusy, error: runtimeError, changeSleep, quit } = useDesktopRuntime()
  const busy = utilityBusy || runtimeBusy
  const login = state?.login
+ const landash = state?.landash
  const update = state?.update
  const sleep = snapshot?.status?.sleep_prevention
  const canQuit = snapshot?.can_quit === true && snapshot.service_actions === true
@@ -53,6 +54,10 @@ export function SettingsApp() {
   <section className="settings-section" aria-label={t('运行偏好')}>
    <label className="settings-row"><span>{t('登录时启动')}<small>{t('登录 Mac 后在后台启动，不打开窗口。')}</small></span><input type="checkbox" role="switch" aria-label={t('登录时启动')} checked={login?.state === 'enabled' || login?.state === 'approval'} disabled={!login || busy || login.state === 'unavailable'} onChange={event => void changeLogin(event.target.checked)} /></label>
    <LoginItemFeedback login={login} hintClass="settings-hint" errorClass="settings-error" openSettings={() => openLink('login-settings')} />
+   <label className="settings-row"><span>{t('客厅看板')}<small>{t('在局域网给 iPad 提供时钟和天气。开启后随 OpenSurge 启动，并打开登录时启动。')}</small></span><input type="checkbox" role="switch" aria-label={t('客厅看板')} checked={landash?.enabled === true} disabled={!state || busy} onChange={event => void changeLandash(event.target.checked)} /></label>
+   {landash?.running && landash.url && <p className="settings-hint">{t('看板地址')} {landash.url}</p>}
+   {landash?.error === 'port_busy' && <p role="alert" className="settings-error">{t('8788 端口已被占用，请关闭其它看板进程后重试。')}</p>}
+   {landash?.error === 'listen_failed' && <p role="alert" className="settings-error">{t('客厅看板未能启动，请稍后重试。')}</p>}
    {snapshot?.notebook === true && <>
     <label className="settings-row"><span>{t('合盖保持运行')}<small>{t('默认关闭 · 本次运行有效')}</small></span><input type="checkbox" role="switch" aria-label={t('合盖保持运行')} checked={sleep?.active ?? false} disabled={!sleep || busy} onChange={event => void changeSleep(event.target.checked)} /></label>
     {sleep?.active && <p className="settings-hint">{t('合盖后仍会运行，请注意耗电与散热，不要放入不通风的包内。')}</p>}

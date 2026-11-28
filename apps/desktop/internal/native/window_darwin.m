@@ -455,18 +455,98 @@ static NSString *menuBarIndicator = @"connecting";
 static NSString *menuBarDescription = @"OpenSurge";
 static NSString *menuBarTraffic = @"";
 
+static void openSurgeMenuBarDrawCentered(NSString *text, NSRect rect, NSDictionary *attrs) {
+    if (text.length == 0) return;
+    NSSize size = [text sizeWithAttributes:attrs];
+    NSPoint origin = NSMakePoint(NSMidX(rect) - size.width / 2, NSMidY(rect) - size.height / 2);
+    [text drawAtPoint:origin withAttributes:attrs];
+}
+
+static NSDictionary *openSurgeMenuBarLabelAttrs(void) {
+    return @{
+        NSFontAttributeName: [NSFont systemFontOfSize:8 weight:NSFontWeightSemibold],
+        NSForegroundColorAttributeName: NSColor.secondaryLabelColor,
+    };
+}
+
+static NSDictionary *openSurgeMenuBarValueAttrs(void) {
+    return @{
+        NSFontAttributeName: [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightSemibold],
+        NSForegroundColorAttributeName: NSColor.labelColor,
+    };
+}
+
+static CGFloat openSurgeMenuBarColumnWidth(void) {
+    NSDictionary *labelAttrs = openSurgeMenuBarLabelAttrs();
+    NSDictionary *valueAttrs = openSurgeMenuBarValueAttrs();
+    CGFloat width = 28;
+    for (NSString *label in @[@"CPU", @"GPU", @"RAM", @"SSD", @"NET", @"TEMP", @"FAN"]) {
+        width = MAX(width, [label sizeWithAttributes:labelAttrs].width + 6);
+    }
+    for (NSString *value in @[@"100%", @"9999", @"999K", @"999M", @"999G", @"999B", @"999C"]) {
+        width = MAX(width, [value sizeWithAttributes:valueAttrs].width + 6);
+    }
+    return ceil(width);
+}
+
+static NSImage *openSurgeMenuBarMetersImage(NSString *payload) {
+    NSArray<NSString *> *lines = [payload componentsSeparatedByString:@"\n"];
+    if (lines.count < 2) return nil;
+    NSArray<NSString *> *labels = [lines[0] componentsSeparatedByString:@"\t"];
+    NSArray<NSString *> *values = [lines[1] componentsSeparatedByString:@"\t"];
+    NSUInteger count = MIN(labels.count, values.count);
+    if (count == 0) return nil;
+    NSDictionary *labelAttrs = openSurgeMenuBarLabelAttrs();
+    NSDictionary *valueAttrs = openSurgeMenuBarValueAttrs();
+    CGFloat column = openSurgeMenuBarColumnWidth();
+    NSSize size = NSMakeSize(column * count, 22);
+    NSImage *image = [NSImage imageWithSize:size flipped:YES drawingHandler:^BOOL(NSRect dst) {
+        for (NSUInteger i = 0; i < count; i++) {
+            NSRect col = NSMakeRect(i * column, 0, column, dst.size.height);
+            NSString *value = [[values[i] stringByReplacingOccurrencesOfString:@"\u00A0" withString:@""] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+            openSurgeMenuBarDrawCentered(labels[i], NSMakeRect(col.origin.x, 1, col.size.width, 9), labelAttrs);
+            openSurgeMenuBarDrawCentered(value, NSMakeRect(col.origin.x, 9, col.size.width, 13), valueAttrs);
+        }
+        return YES;
+    }];
+    image.template = NO;
+    return image;
+}
+
+static NSStatusItem *openSurgeMenuBarStatusItem(NSStatusBarButton *button) {
+    id target = button.target;
+    for (NSString *key in @[@"statusItem", @"item", @"statusBarItem"]) {
+        @try {
+            id value = [target valueForKey:key];
+            if ([value isKindOfClass:NSStatusItem.class]) return value;
+        } @catch (__unused NSException *exception) {
+        }
+    }
+    return nil;
+}
+
 static void applyMenuBarButtonLayout(NSStatusBarButton *button) {
     BOOL hasTitle = menuBarTraffic.length > 0;
     button.imagePosition = hasTitle ? NSImageLeft : NSImageOnly;
-    // Full monospace so B/K/M/G/%/C are the same width as digits. Tabular-digit
-    // SF Pro still draws K narrower than B, which jumps the status item.
-    NSFont *font = [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightMedium];
-    button.font = font;
+    NSStatusItem *item = openSurgeMenuBarStatusItem(button);
     if (!hasTitle) {
         button.title = @"";
+        if (item) item.length = NSSquareStatusItemLength;
         return;
     }
-    button.attributedTitle = [[NSAttributedString alloc] initWithString:menuBarTraffic attributes:@{NSFontAttributeName: font}];
+    NSImage *meters = openSurgeMenuBarMetersImage(menuBarTraffic);
+    if (!meters) {
+        NSFont *font = [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightMedium];
+        button.font = font;
+        button.attributedTitle = [[NSAttributedString alloc] initWithString:menuBarTraffic attributes:@{NSFontAttributeName: font}];
+        if (item) item.length = NSVariableStatusItemLength;
+        return;
+    }
+    NSTextAttachment *attachment = [[NSTextAttachment alloc] init];
+    attachment.image = meters;
+    attachment.bounds = NSMakeRect(0, -6, meters.size.width, meters.size.height);
+    button.attributedTitle = [NSAttributedString attributedStringWithAttachment:attachment];
+    if (item) item.length = 18 + 10 + meters.size.width;
 }
 
 void setOpenSurgeMenuBarTraffic(const char *title) {

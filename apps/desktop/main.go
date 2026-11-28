@@ -19,6 +19,7 @@ import (
 	"open-mihomo-gateway/apps/desktop/internal/controlclient"
 	"open-mihomo-gateway/apps/desktop/internal/desktopserver"
 	"open-mihomo-gateway/apps/desktop/internal/displays"
+	"open-mihomo-gateway/apps/desktop/internal/landash"
 	"open-mihomo-gateway/apps/desktop/internal/menustatus"
 	"open-mihomo-gateway/apps/desktop/internal/native"
 	"open-mihomo-gateway/apps/desktop/internal/servicelife"
@@ -71,6 +72,7 @@ func main() {
 	})
 	host.status = menustatus.New(host.readMenuStatus, host.menuStatusChanged)
 	host.displayRestore = displays.New(directory)
+	host.landash = landash.New(directory)
 	lifetime, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	assets, err := desktopserver.New(webui.FS(), host.client, host.actions())
@@ -101,6 +103,9 @@ func main() {
 		Assets: application.AssetOptions{Handler: handler, DisableLogging: true},
 		OnShutdown: func() {
 			native.UnregisterScreenshotHotKey()
+			if host.landash != nil {
+				host.landash.Close()
+			}
 			cancel()
 		},
 		ShouldQuit:                  host.shouldQuit,
@@ -173,6 +178,8 @@ func main() {
 		native.RefreshDockVisibility()
 		close(ready)
 		host.displayRestore.Start(lifetime)
+		host.landash.ApplySaved()
+		go landash.EnsureCouponEvent()
 		go func() {
 			// Only the installed bundle wakes the installed user job on launch.
 			// Production smoke acceptance uses the same path with a fake runner.

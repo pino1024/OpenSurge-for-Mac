@@ -18,9 +18,10 @@ import (
 )
 
 var (
-	ErrNeedTwo  = errors.New("need two displays")
-	ErrNotSaved = errors.New("layout not saved")
-	ErrChanged  = errors.New("displays changed")
+	ErrNeedTwo    = errors.New("need two displays")
+	ErrNotSaved   = errors.New("layout not saved")
+	ErrChanged    = errors.New("displays changed")
+	ErrNeedAccess = errors.New("need accessibility")
 )
 
 const (
@@ -61,12 +62,14 @@ type Status struct {
 	Summary      string `json:"summary"`
 	SavedSummary string `json:"saved_summary,omitempty"`
 	Error        string `json:"error,omitempty"`
+	Moved        int    `json:"moved,omitempty"`
 }
 
 type Hardware interface {
 	Snapshot() ([]Target, error)
 	Restore([]Target) error
 	WatchWake(func())
+	GatherOffscreen() (int, error)
 }
 
 type Manager struct {
@@ -410,6 +413,14 @@ func (m *Manager) Ensure(ctx context.Context) (Status, error) {
 		unloadLegacyAgent()
 		return m.Status(), nil
 	}
+}
+
+func (m *Manager) Gather() (Status, error) {
+	m.ready()
+	moved, err := m.hw.GatherOffscreen()
+	status := m.Status()
+	status.Moved = moved
+	return status, err
 }
 
 func unloadLegacyAgent() {

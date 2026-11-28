@@ -145,32 +145,35 @@ func FormatDiskPercent(percent float64) string {
 	return FormatCPUPercent(percent)
 }
 
-// FormatMenuBarStats is the combined menubar label in the same order as the
-// tray meter rows: CPU, GPU, memory, disk, then download, core temp, fan RPM.
+// FormatMenuBarStats is two lines for the status item: small names, then
+// values, tab-separated in the same order as the tray meter row.
 func FormatMenuBarStats(bytesPerSecond int64, cpuPercent, gpuPercent, memPercent, diskPercent, tempC float64, tempOK bool, fanRPM float64, fanOK bool, show MenuBarShow) string {
-	var parts []string
+	var labels, values []string
 	if show.CPU {
-		parts = append(parts, FormatCPUPercent(cpuPercent))
+		labels, values = append(labels, "CPU"), append(values, FormatCPUPercent(cpuPercent))
 	}
 	if show.GPU {
-		parts = append(parts, FormatCPUPercent(gpuPercent))
+		labels, values = append(labels, "GPU"), append(values, FormatCPUPercent(gpuPercent))
 	}
 	if show.Memory {
-		parts = append(parts, FormatMemoryPercent(memPercent))
+		labels, values = append(labels, "RAM"), append(values, FormatMemoryPercent(memPercent))
 	}
 	if show.Disk {
-		parts = append(parts, FormatDiskPercent(diskPercent))
+		labels, values = append(labels, "SSD"), append(values, FormatDiskPercent(diskPercent))
 	}
 	if show.Download {
-		parts = append(parts, FormatDownloadRate(bytesPerSecond))
+		labels, values = append(labels, "NET"), append(values, FormatDownloadRate(bytesPerSecond))
 	}
 	if show.Temperature {
-		parts = append(parts, FormatCPUTemp(tempC, tempOK))
+		labels, values = append(labels, "TEMP"), append(values, FormatCPUTemp(tempC, tempOK))
 	}
 	if show.Fan {
-		parts = append(parts, FormatFanRPM(fanRPM, fanOK))
+		labels, values = append(labels, "FAN"), append(values, FormatFanRPM(fanRPM, fanOK))
 	}
-	return strings.Join(parts, menuBarPad)
+	if len(labels) == 0 {
+		return ""
+	}
+	return strings.Join(labels, "\t") + "\n" + strings.Join(values, "\t")
 }
 
 // CPUPercent is host occupancy from two HOST_CPU_LOAD_INFO samples.

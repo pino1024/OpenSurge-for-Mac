@@ -198,6 +198,7 @@ func TestDisplayRestoreActions(t *testing.T) {
 		{`{"action":"status"}`, 200},
 		{`{"action":"snapshot"}`, 200},
 		{`{"action":"restore"}`, 200},
+		{`{"action":"gather"}`, 200},
 		{`{"action":"ensure"}`, 400},
 		{`{"action":"snapshot","page":"dashboard"}`, 400},
 	} {
@@ -207,7 +208,7 @@ func TestDisplayRestoreActions(t *testing.T) {
 			t.Fatalf("%s: got %d %s", test.body, w.Code, w.Body.String())
 		}
 	}
-	if strings.Join(calls, ",") != "status,status,snapshot,restore" {
+	if strings.Join(calls, ",") != "status,status,snapshot,restore,gather" {
 		t.Fatalf("calls=%v", calls)
 	}
 	a.DisplayRestore = nil
@@ -215,6 +216,29 @@ func TestDisplayRestoreActions(t *testing.T) {
 	a.ServeHTTP(w, httptest.NewRequest("POST", "/desktop/v1/display-restore", strings.NewReader(`{"action":"snapshot"}`)))
 	if w.Code != 503 {
 		t.Fatalf("unavailable: %d", w.Code)
+	}
+}
+
+func TestLandashToggleTakesOnlyEnabled(t *testing.T) {
+	var got *bool
+	a := &Actions{SetLandash: func(enabled bool) (any, error) {
+		got = &enabled
+		return map[string]any{"enabled": enabled, "running": enabled}, nil
+	}}
+	w := httptest.NewRecorder()
+	a.ServeHTTP(w, httptest.NewRequest("POST", "/desktop/v1/landash", strings.NewReader(`{"enabled":true}`)))
+	if w.Code != 200 || got == nil || !*got {
+		t.Fatalf("landash: %d %v %s", w.Code, got, w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	a.ServeHTTP(w, httptest.NewRequest("POST", "/desktop/v1/landash", strings.NewReader(`{}`)))
+	if w.Code != 400 {
+		t.Fatalf("missing enabled: %d", w.Code)
+	}
+	w = httptest.NewRecorder()
+	a.ServeHTTP(w, httptest.NewRequest("POST", "/desktop/v1/landash", strings.NewReader(`{"enabled":true,"page":"network"}`)))
+	if w.Code != 400 {
+		t.Fatalf("extra args: %d", w.Code)
 	}
 }
 

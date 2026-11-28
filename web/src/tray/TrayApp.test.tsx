@@ -299,6 +299,7 @@ it('hides display layout shortcuts outside the desktop host', async () => {
  await waitFor(() => expect(document.querySelector('.tray-indicator')?.getAttribute('title')).toBe('192.0.2.10'))
  expect(screen.queryByRole('button', { name: 'Save layout' })).toBeNull()
  expect(screen.queryByRole('button', { name: 'Restore layout' })).toBeNull()
+ expect(screen.queryByRole('button', { name: 'Bring off-screen windows back' })).toBeNull()
 })
 
 it('saves and restores the dual-display layout from shortcut buttons', async () => {
@@ -327,4 +328,7 @@ it('saves and restores the dual-display layout from shortcut buttons', async () 
  await waitFor(() => expect(desktopAction).toHaveBeenCalledWith('display-restore', { action: 'snapshot' }))
  expect(await screen.findByText('Saved the current dual-display layout')).toBeTruthy()
  expect((screen.getByRole('button', { name: 'Restore layout' }) as HTMLButtonElement).disabled).toBe(true)
+ await userEvent.click(screen.getByRole('button', { name: 'Bring off-screen windows back' }))
+ await waitFor(() => expect(desktopAction).toHaveBeenCalledWith('display-restore', { action: 'gather' }))
+ expect(await screen.findByText('No off-screen windows')).toBeTruthy()
 })

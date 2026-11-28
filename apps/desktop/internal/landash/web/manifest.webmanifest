@@ -1,0 +1,13 @@
+{
+  "name": "客厅看板",
+  "short_name": "看板",
+  "start_url": "/",
+  "display": "fullscreen",
+  "background_color": "#11140f",
+  "theme_color": "#11140f",
+  "lang": "zh-CN",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/icon-180.png", "sizes": "180x180", "type": "image/png" }
+  ]
+}

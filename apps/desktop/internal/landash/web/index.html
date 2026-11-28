@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="看板">
+  <meta name="theme-color" content="#11140f">
+  <title>客厅看板</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main class="board">
+    <section class="clock-card">
+      <div class="clock-top">
+        <button type="button" class="icon-btn" id="settings-btn" aria-label="设置">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.2 7.2 0 0 0-1.63-.94l-.36-2.54A.5.5 0 0 0 13.9 2h-3.8a.5.5 0 0 0-.5.42l-.36 2.54c-.59.24-1.13.55-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.7 8.48a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94L2.82 14.16a.5.5 0 0 0-.12.64l1.92 3.32c.14.24.43.34.7.22l2.39-.96c.5.39 1.04.7 1.63.94l.36 2.54c.05.24.26.42.5.42h3.8c.24 0 .45-.18.5-.42l.36-2.54c.59-.24 1.13-.55 1.63-.94l2.39.96c.27.12.56.02.7-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58ZM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2Z"/></svg>
+        </button>
+        <button type="button" class="wake-btn full-btn" id="fullscreen">全屏</button>
+      </div>
+      <div class="clock-main">
+        <div class="flip-clock" id="time" aria-live="polite"></div>
+        <div class="clock-foot">
+          <button type="button" class="next-fest" id="next-fest"></button>
+          <p class="date-row">
+            <button type="button" class="date" id="date">—</button>
+          </p>
+        </div>
+      </div>
+    </section>
+    <section class="weather-card">
+      <div class="weather-head">
+        <button type="button" class="wx-alert none" id="wx-alert">无预警</button>
+        <div class="city-row">
+          <button type="button" class="fav-btn" id="fav-btn" aria-label="收藏">☆</button>
+          <button type="button" class="city-btn" id="city-btn"><span id="city-name">—</span></button>
+        </div>
+      </div>
+      <div class="weather-now">
+        <span class="wx wx-lg" id="now-icon" aria-hidden="true"></span>
+      </div>
+      <div class="weather-foot">
+        <span class="temp-wrap">
+          <span class="temp" id="temp">--°</span>
+          <span class="temp-range" id="temp-range"></span>
+        </span>
+      </div>
+    </section>
+    <section class="hours-card">
+      <div class="hours" id="hours"></div>
+    </section>
+    <section class="days-card">
+      <div class="days" id="days"></div>
+      <aside class="week-side">
+        <div class="week-facts" id="week-facts"></div>
+        <div class="week-nav">
+          <button type="button" id="prev-week">上周</button>
+          <button type="button" id="next-week">下周</button>
+        </div>
+      </aside>
+    </section>
+    <div class="board-foot">
+      <button type="button" class="coupon-btn" id="coupon-btn">抢tx云免费卷</button>
+      <div class="alarm-cluster">
+        <button type="button" class="wake-btn" id="wake-btn">工作日 8:15</button>
+      </div>
+    </div>
+  </main>
+  <div class="city-sheet" id="city-sheet" hidden>
+    <div class="city-sheet-card">
+      <div class="city-sheet-head">
+        <strong>选择城市</strong>
+        <button type="button" id="city-close">完成</button>
+      </div>
+      <input id="city-q" type="search" placeholder="城市名或首字母，如 mz" enterkeyhint="search" autocomplete="off">
+      <p class="city-label" id="city-hit-label" hidden>搜索结果</p>
+      <div id="city-hits" class="city-list"></div>
+      <p class="city-label" id="city-fav-label">收藏</p>
+      <div id="city-favs" class="city-list"></div>
+      <p class="city-label" id="city-hot-label">热门</p>
+      <div id="city-hot" class="city-list"></div>
+      <button type="button" class="city-here" id="city-here">使用当前位置</button>
+    </div>
+  </div>
+  <div class="city-sheet" id="cal-sheet" hidden>
+    <div class="city-sheet-card cal-sheet-card">
+      <div class="city-sheet-head">
+        <strong id="cal-title">日历</strong>
+        <button type="button" id="cal-close">完成</button>
+      </div>
+      <div class="cal-nav">
+        <button type="button" id="cal-prev">上个月</button>
+        <button type="button" id="cal-today">今天</button>
+        <button type="button" id="cal-next">下个月</button>
+      </div>
+      <div class="cal-week" id="cal-week"></div>
+      <div class="cal-grid" id="cal-grid"></div>
+      <p class="city-label" id="cal-day-label">当天日程</p>
+      <div class="cal-events" id="cal-events"></div>
+    </div>
+  </div>
+  <div class="city-sheet" id="alert-sheet" hidden>
+    <div class="city-sheet-card alert-sheet-card">
+      <div class="city-sheet-head">
+        <strong id="alert-title">各区预警</strong>
+        <button type="button" id="alert-close">完成</button>
+      </div>
+      <div id="alert-list" class="alert-list"></div>
+    </div>
+  </div>
+  <div class="city-sheet" id="event-sheet" hidden>
+    <div class="city-sheet-card fest-sheet-card">
+      <div class="city-sheet-head">
+        <strong>近期日程</strong>
+        <button type="button" id="event-close">完成</button>
+      </div>
+      <div id="event-list" class="fest-list"></div>
+    </div>
+  </div>
+  <div class="city-sheet" id="settings-sheet" hidden>
+    <div class="city-sheet-card settings-card">
+      <div class="city-sheet-head">
+        <strong>设置</strong>
+        <button type="button" id="settings-close">完成</button>
+      </div>
+      <p class="city-label">时钟</p>
+      <div class="set-stack" id="clock-set">
+        <label class="set-field">字体
+          <div class="set-step">
+            <button type="button" class="step-btn" data-for="clock-font" data-step="-1" aria-label="上一个">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 4.6 7 12l8.4 7.4 1.2-1.4L10.2 12 16.6 6z"/></svg>
+            </button>
+            <select id="clock-font"></select>
+            <button type="button" class="step-btn" data-for="clock-font" data-step="1" aria-label="下一个">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.6 4.6 7.4 6l6.4 6-6.4 6 1.2 1.4L17 12z"/></svg>
+            </button>
+          </div>
+        </label>
+        <label class="set-field">大小
+          <div class="set-step">
+            <button type="button" class="step-btn" data-for="clock-size" data-step="-1" aria-label="上一个">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 4.6 7 12l8.4 7.4 1.2-1.4L10.2 12 16.6 6z"/></svg>
+            </button>
+            <select id="clock-size">
+              <option value="0.78">较小</option>
+              <option value="0.88">小</option>
+              <option value="1" selected>默认</option>
+              <option value="1.12">大</option>
+              <option value="1.24">较大</option>
+              <option value="1.38">最大</option>
+            </select>
+            <button type="button" class="step-btn" data-for="clock-size" data-step="1" aria-label="下一个">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.6 4.6 7.4 6l6.4 6-6.4 6 1.2 1.4L17 12z"/></svg>
+            </button>
+          </div>
+        </label>
+        <label class="set-field">高度
+          <div class="set-step">
+            <button type="button" class="step-btn" data-for="clock-height" data-step="-1" aria-label="上一个">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 4.6 7 12l8.4 7.4 1.2-1.4L10.2 12 16.6 6z"/></svg>
+            </button>
+            <select id="clock-height">
+              <option value="1.56">较矮</option>
+              <option value="1.72">矮</option>
+              <option value="1.92" selected>默认</option>
+              <option value="2.12">高</option>
+              <option value="2.32">较高</option>
+              <option value="2.56">最高</option>
+            </select>
+            <button type="button" class="step-btn" data-for="clock-height" data-step="1" aria-label="下一个">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.6 4.6 7.4 6l6.4 6-6.4 6 1.2 1.4L17 12z"/></svg>
+            </button>
+          </div>
+        </label>
+        <label class="set-field">粗细
+          <div class="set-step">
+            <button type="button" class="step-btn" data-for="clock-weight" data-step="-1" aria-label="上一个">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 4.6 7 12l8.4 7.4 1.2-1.4L10.2 12 16.6 6z"/></svg>
+            </button>
+            <select id="clock-weight">
+              <option value="300">细</option>
+              <option value="400">常规</option>
+              <option value="500">中等</option>
+              <option value="600">半粗</option>
+              <option value="700" selected>默认</option>
+              <option value="800">粗</option>
+              <option value="900">特粗</option>
+            </select>
+            <button type="button" class="step-btn" data-for="clock-weight" data-step="1" aria-label="下一个">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.6 4.6 7.4 6l6.4 6-6.4 6 1.2 1.4L17 12z"/></svg>
+            </button>
+          </div>
+        </label>
+      </div>
+      <p class="city-label">工作日闹铃</p>
+      <div class="set-row">
+        <input id="wake-time" type="time" value="08:15">
+        <button type="button" class="set-save" id="wake-save">保存</button>
+      </div>
+      <p class="city-label">闹铃音乐</p>
+      <div class="set-row">
+        <button type="button" class="wake-btn song-btn" id="song-btn"><span id="song-label">铃声</span></button>
+        <input id="alarm-song" type="file" accept=".mp3,.m4a,.aac,.wav,.flac,audio/mpeg" hidden>
+      </div>
+      <p class="city-label">添加日程</p>
+      <div class="set-stack">
+        <input id="event-title" type="text" placeholder="标题，如 开会" maxlength="80">
+        <input id="event-start" type="datetime-local">
+        <button type="button" class="set-save" id="event-save">添加到日历</button>
+        <p class="set-hint" id="event-hint"></p>
+      </div>
+    </div>
+  </div>
+  <div class="city-sheet" id="fest-sheet" hidden>
+    <div class="city-sheet-card fest-sheet-card">
+      <div class="city-sheet-head">
+        <strong>一年内节日</strong>
+        <button type="button" id="fest-close">完成</button>
+      </div>
+      <div id="fest-list" class="fest-list"></div>
+    </div>
+  </div>
+  <div class="alarm-ring" id="alarm-ring" hidden>
+    <p id="alarm-ring-text">闹铃</p>
+    <button type="button" id="alarm-stop">关闭</button>
+  </div>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

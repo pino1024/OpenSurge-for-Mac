@@ -13,4 +13,7 @@
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSScreenCaptureUsageDescription</key><string>按下 ⌘⇧A 时截取所选区域。</string>
+  <key>NSAccessibilityUsageDescription</key><string>将屏外窗口移回屏幕中央。</string>
+  <key>NSCalendarsUsageDescription</key><string>在客厅看板中显示系统日历日程。</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>在客厅看板中显示系统日历日程。</string>
 </dict></plist>

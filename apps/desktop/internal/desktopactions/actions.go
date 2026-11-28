@@ -38,6 +38,7 @@ type Actions struct {
 	CheckUpdates          func(context.Context) any
 	Uninstall             func(context.Context) (bool, error)
 	DisplayRestore        func(context.Context, string) (any, error)
+	SetLandash            func(bool) (any, error)
 }
 
 type FanPoint struct {
@@ -227,6 +228,20 @@ func (a *Actions) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		err = a.Reconnect(r.Context())
 	case "/desktop/v1/utilities":
 		result = a.Utilities()
+	case "/desktop/v1/landash":
+		if payload.Enabled == nil {
+			http.Error(w, "enabled is required", http.StatusBadRequest)
+			return
+		}
+		if a.SetLandash == nil {
+			http.Error(w, "landash is unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if payload != (request{Enabled: payload.Enabled}) {
+			http.Error(w, "landash takes only enabled", http.StatusBadRequest)
+			return
+		}
+		result, err = a.SetLandash(*payload.Enabled)
 	case "/desktop/v1/login-item":
 		if payload.Enabled == nil {
 			http.Error(w, "enabled is required", http.StatusBadRequest)
@@ -236,7 +251,7 @@ func (a *Actions) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/desktop/v1/login-settings":
 		err = a.LoginSettings()
 	case "/desktop/v1/display-restore":
-		if payload.Action != "" && payload.Action != "status" && payload.Action != "snapshot" && payload.Action != "restore" {
+		if payload.Action != "" && payload.Action != "status" && payload.Action != "snapshot" && payload.Action != "restore" && payload.Action != "gather" {
 			http.Error(w, "unsupported display restore action", http.StatusBadRequest)
 			return
 		}

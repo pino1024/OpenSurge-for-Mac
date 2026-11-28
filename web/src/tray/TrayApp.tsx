@@ -74,7 +74,7 @@ export function TrayApp({ menuOnly = false }: { menuOnly?: boolean } = {}) {
  const [error, setError] = useState('')
  const [copied, setCopied] = useState(false)
  const [sleepBusy, setSleepBusy] = useState(false)
- const [displayBusy, setDisplayBusy] = useState<'snapshot' | 'restore' | ''>('')
+ const [displayBusy, setDisplayBusy] = useState<'snapshot' | 'restore' | 'gather' | ''>('')
  const [displayNotice, setDisplayNotice] = useState('')
  const [displayStatus, setDisplayStatus] = useState<DisplayRestoreStatus | null>(null)
  const [metricsOverride, setMetricsOverride] = useState<MenuBarIndicators | null>(null)
@@ -191,21 +191,22 @@ export function TrayApp({ menuOnly = false }: { menuOnly?: boolean } = {}) {
    if (active.current) setGatewayBusy(false)
   }
  }
- const runDisplay = async (action: 'snapshot' | 'restore') => {
+ const runDisplay = async (action: 'snapshot' | 'restore' | 'gather') => {
   if (displayBusy) return
   const previous = displayStatus
   setDisplayBusy(action)
   setDisplayNotice('')
   setError('')
-  setDisplayStatus(current => current ? { ...current, configured: true, matched: true, needed: 'none' } : current)
+  if (action !== 'gather') setDisplayStatus(current => current ? { ...current, configured: true, matched: true, needed: 'none' } : current)
   try {
    const next = await desktopAction<DisplayRestoreStatus>('display-restore', { action })
    if (!active.current) return
-   setDisplayStatus(next)
-   setDisplayNotice(action === 'snapshot' ? t('已保存当前双屏布局') : t('已恢复保存的双屏布局'))
+   if (action === 'gather') setDisplayStatus(current => current ? { ...current, moved: next.moved } : next)
+   else setDisplayStatus(next)
+   setDisplayNotice(action === 'snapshot' ? t('已保存当前双屏布局') : action === 'restore' ? t('已恢复保存的双屏布局') : (next.moved ?? 0) > 0 ? t('已将 {{count}} 个屏外窗口移到主屏中间', { count: next.moved ?? 0 }) : t('没有屏外窗口'))
   } catch (cause) {
    if (active.current) {
-    setDisplayStatus(previous)
+    if (action !== 'gather') setDisplayStatus(previous)
     setError(cause instanceof Error ? cause.message : String(cause))
    }
   } finally {
@@ -243,6 +244,7 @@ export function TrayApp({ menuOnly = false }: { menuOnly?: boolean } = {}) {
  const metrics = metricsOverride ?? menuBarMetrics(status)
  const displayDetail = displayBusy === 'snapshot' ? t('正在保存布局…')
   : displayBusy === 'restore' ? t('正在恢复布局…')
+  : displayBusy === 'gather' ? t('正在收回屏外窗口…')
   : displayNotice || displayStatus?.error
   || (!displayStatus?.configured ? t('尚未保存')
     : !displayStatus.matched ? t('已偏移')
@@ -255,6 +257,7 @@ export function TrayApp({ menuOnly = false }: { menuOnly?: boolean } = {}) {
   <div className="tray-action-sides">
    <button type="button" className="tray-action-side" disabled={Boolean(displayBusy)} aria-label={t('保存布局')} title={t('记住当前双屏排列、分辨率和刷新率，唤醒后自动恢复。')} onClick={() => void runDisplay('snapshot')}>{t(displayBusy === 'snapshot' ? '保存中' : '保存')}</button>
    <button type="button" className="tray-action-side" disabled={Boolean(displayBusy) || !displayStatus?.configured || displayStatus.matched} aria-label={t('恢复布局')} title={t(!displayStatus?.configured ? '还没有保存过布局，请先保存当前布局' : displayStatus.matched ? '当前已是保存的布局' : '按已保存的排列、分辨率和刷新率恢复双屏。')} onClick={() => void runDisplay('restore')}>{t(displayBusy === 'restore' ? '恢复中' : '还原')}</button>
+   <button type="button" className="tray-action-side" disabled={Boolean(displayBusy)} aria-label={t('收回屏外窗口')} title={t('把所有屏外窗口移到主屏中间。')} onClick={() => void runDisplay('gather')}>{t(displayBusy === 'gather' ? '归位中' : '归位')}</button>
   </div>
  </div> : undefined
  const menu = <div className="tray-more-panel">
@@ -326,6 +329,7 @@ type DisplayRestoreStatus = {
  summary: string
  saved_summary?: string
  error?: string
+ moved?: number
 }
 
 export function headerIndicator(indicator: string, topology?: string, lanIP?: string, detail?: string): { label: string; title: string } {

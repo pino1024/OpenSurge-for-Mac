@@ -39,7 +39,8 @@ func (f *fakeHardware) Restore(targets []Target) error {
 	f.current = append([]Target(nil), targets...)
 	return nil
 }
-func (f *fakeHardware) WatchWake(func()) { f.wakes++ }
+func (f *fakeHardware) WatchWake(func())              { f.wakes++ }
+func (f *fakeHardware) GatherOffscreen() (int, error) { return 2, nil }
 
 func TestDecideSnapshotRestoreAndMatch(t *testing.T) {
 	g5 := sample(true, 810825025, 0, 180)
@@ -94,6 +95,15 @@ func TestEnsureRequiresTwoDisplays(t *testing.T) {
 	_, err := NewWithHardware(t.TempDir(), hw).Save(context.Background())
 	if !errors.Is(err, ErrNeedTwo) {
 		t.Fatalf("expected two-display error, got %v", err)
+	}
+}
+
+func TestGatherMovesOffscreenWindows(t *testing.T) {
+	g5 := sample(true, 810825025, 0, 180)
+	g8 := sample(false, 811090257, 1280, 120)
+	status, err := NewWithHardware(t.TempDir(), &fakeHardware{current: []Target{g5, g8}}).Gather()
+	if err != nil || status.Moved != 2 {
+		t.Fatalf("gather: %+v %v", status, err)
 	}
 }
 

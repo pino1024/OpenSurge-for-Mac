@@ -77,6 +77,7 @@ export async function desktopAction<T = { ok: boolean }>(action: string, body: R
       desktop_display_changed: '显示器已更换，请先保存当前布局',
       desktop_display_restore_failed: '无法应用显示器布局',
       desktop_display_unavailable: '当前 App 无法调整显示器布局',
+      desktop_display_need_access: '请在系统设置中允许 OpenSurge 控制辅助功能，才能移动屏外窗口。',
     }
     throw new Error(t(messages[failure?.error?.code ?? ''] ?? '桌面操作未完成，请重试。'))
   }
