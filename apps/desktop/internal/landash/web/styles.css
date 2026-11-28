@@ -240,23 +240,52 @@ section {
   min-width: 0;
   padding: 2px 6px 0;
 }
-.coupon-btn {
+.foot-left {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.next-event {
   appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
   border: 0;
   background: transparent;
   margin: 0;
   padding: 0;
-  flex: 1;
+  width: 100%;
   min-width: 0;
+  overflow: hidden;
   font: inherit;
-  font-weight: 560;
   color: var(--accent);
   letter-spacing: .04em;
   text-align: left;
+  font-size: 15px;
+  font-weight: 560;
+}
+.next-event-line {
+  display: block;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 15px;
+  animation: next-event-in .45s ease;
+}
+.next-event-line i {
+  font-style: normal;
+  font-weight: 500;
+  color: var(--mute);
+  font-size: 13px;
+}
+@keyframes next-event-in {
+  from { opacity: 0; transform: translateY(.7em); }
+  to { opacity: 1; transform: none; }
 }
 .days-left {
   font-size: .78em;
@@ -644,6 +673,7 @@ html:fullscreen, html:-webkit-full-screen { background: var(--bg); }
   padding: 24px;
   z-index: 20;
 }
+#cal-sheet { z-index: 26; }
 .city-sheet[hidden] { display: none; }
 .city-sheet-card {
   width: min(520px, 100%);
@@ -823,18 +853,19 @@ html:fullscreen, html:-webkit-full-screen { background: var(--bg); }
   color: inherit;
   font: inherit;
   border-radius: 12px;
-  min-height: 58px;
-  padding: 6px 4px;
+  min-height: 64px;
+  padding: 6px 3px 4px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
 }
 .cal-cell.out { opacity: .38; }
 .cal-cell.today { box-shadow: inset 0 0 0 1px var(--accent); }
 .cal-cell.on { background: color-mix(in srgb, var(--accent) 18%, #12160f); }
 .cal-cell b { font-size: 16px; font-weight: 650; line-height: 1.1; }
-.cal-cell i { font-style: normal; color: var(--mute); font-size: 11px; }
+.cal-cell i { font-style: normal; color: var(--mute); font-size: 11px; line-height: 1.15; }
+.cal-cell .lunar { color: var(--accent); font-size: 11px; }
 .cal-cell .dot {
   width: 5px;
   height: 5px;
@@ -863,7 +894,28 @@ html:fullscreen, html:-webkit-full-screen { background: var(--bg); }
 .cal-event b { font-size: 17px; }
 .cal-event span { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 .cal-event i { font-style: normal; color: var(--mute); font-size: 14px; white-space: nowrap; }
-.settings-card { width: min(480px, 100%); }
+.settings-card {
+  width: min(480px, 100%);
+  max-height: min(88dvh, 760px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.confirm-sheet { z-index: 30; }
+.confirm-card {
+  width: min(380px, 100%);
+  overflow: hidden;
+}
+.confirm-text {
+  margin: 0 0 18px;
+  color: var(--ink);
+  font-size: 16px;
+  line-height: 1.45;
+}
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
 .set-row {
   display: flex;
   align-items: center;
@@ -899,8 +951,48 @@ html:fullscreen, html:-webkit-full-screen { background: var(--bg); }
   place-items: center;
 }
 .step-btn svg { width: 100%; height: 100%; fill: currentColor; }
+.set-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+  font-size: 15px;
+}
+.set-check input { width: 18px; height: 18px; accent-color: var(--accent); }
+.dash-events { display: flex; flex-direction: column; gap: 8px; }
+.dash-item { align-items: center; }
+.dash-item div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.dash-item i { font-style: normal; color: var(--mute); font-size: 13px; }
+.dash-actions { display: flex; flex: none; gap: 6px; }
+.dash-del,
+.dash-edit {
+  appearance: none;
+  flex: none;
+  border: 1px solid var(--line);
+  background: #12160f;
+  color: var(--mute);
+  border-radius: 12px;
+  padding: 8px 12px;
+  font: inherit;
+  font-size: 14px;
+}
+.event-date {
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--line);
+  background: #12160f;
+  color: var(--ink);
+  border-radius: 14px;
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 16px;
+  text-align: left;
+}
+#event-time { flex: 0 0 7.2em; }
 .set-row input,
-.set-stack input,
+.set-stack input:not([type="checkbox"]),
+.set-stack select,
 .set-field select {
   flex: 1;
   min-width: 0;

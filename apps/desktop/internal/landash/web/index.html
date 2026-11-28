@@ -65,7 +65,9 @@
       </aside>
     </section>
     <div class="board-foot">
-      <button type="button" class="coupon-btn" id="coupon-btn">抢tx云免费卷</button>
+      <div class="foot-left">
+        <button type="button" class="next-event" id="next-event" hidden></button>
+      </div>
       <div class="alarm-cluster">
         <button type="button" class="wake-btn" id="wake-btn">工作日 8:15</button>
       </div>
@@ -210,10 +212,27 @@
       <p class="city-label">添加日程</p>
       <div class="set-stack">
         <input id="event-title" type="text" placeholder="标题，如 开会" maxlength="80">
-        <input id="event-start" type="datetime-local">
+        <div class="set-row">
+          <button type="button" class="event-date" id="event-date">选择日期</button>
+          <input id="event-time" type="time" value="09:00">
+        </div>
+        <input id="event-start" type="hidden">
+        <select id="event-repeat">
+          <option value="once">仅一次</option>
+          <option value="daily">每天这个时刻</option>
+          <option value="weekly">每周这天这个时刻</option>
+          <option value="monthly">每月这号这个时刻</option>
+          <option value="yearly">每年这天这个时刻</option>
+          <option value="lunar-monthly">农历每月这日这个时刻</option>
+          <option value="lunar-yearly">农历每年这天这个时刻</option>
+        </select>
+        <label class="set-check"><input id="event-alarm" type="checkbox" checked> 到点提醒</label>
         <button type="button" class="set-save" id="event-save">添加到日历</button>
+        <button type="button" class="dash-del" id="event-cancel" hidden>取消修改</button>
         <p class="set-hint" id="event-hint"></p>
       </div>
+      <p class="city-label">已添加</p>
+      <div class="dash-events" id="dash-events"></div>
     </div>
   </div>
   <div class="city-sheet" id="fest-sheet" hidden>
@@ -223,6 +242,18 @@
         <button type="button" id="fest-close">完成</button>
       </div>
       <div id="fest-list" class="fest-list"></div>
+    </div>
+  </div>
+  <div class="city-sheet confirm-sheet" id="del-sheet" hidden>
+    <div class="city-sheet-card confirm-card">
+      <div class="city-sheet-head">
+        <strong>删除日程</strong>
+      </div>
+      <p class="confirm-text" id="del-text">确定删除这条日程？</p>
+      <div class="confirm-actions">
+        <button type="button" class="dash-del" id="del-cancel">取消</button>
+        <button type="button" class="set-save" id="del-ok">删除</button>
+      </div>
     </div>
   </div>
   <div class="alarm-ring" id="alarm-ring" hidden>

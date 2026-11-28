@@ -69,9 +69,43 @@ func (s *Server) writeState(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) writeCalendar(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodDelete {
+		writeJSON(w, http.StatusOK, deleteDashEvent(r.URL.Query().Get("id")))
+		return
+	}
+	if r.Method == http.MethodPost {
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		var payload struct {
+			Title   string  `json:"title"`
+			Start   string  `json:"start"`
+			Minutes float64 `json:"minutes"`
+			Alarm   *bool   `json:"alarm"`
+			Repeat  string  `json:"repeat"`
+			Series  string  `json:"series"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "bad_json"})
+			return
+		}
+		start, err := parseEventStart(payload.Start)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "bad_start"})
+			return
+		}
+		alarm := true
+		if payload.Alarm != nil {
+			alarm = *payload.Alarm
+		}
+		writeJSON(w, http.StatusOK, createDashEvent(payload.Title, start, payload.Minutes, alarm, payload.Repeat, payload.Series))
+		return
+	}
 	from, _ := time.ParseInLocation("2006-01-02", r.URL.Query().Get("from"), time.Local)
 	to, _ := time.ParseInLocation("2006-01-02", r.URL.Query().Get("to"), time.Local)
-	writeJSON(w, http.StatusOK, loadCalendar(from, to))
+	out := loadCalendar(from, to)
+	if r.URL.Query().Get("dash") == "1" {
+		out.Events = collapseDashSeries(out.Events)
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {

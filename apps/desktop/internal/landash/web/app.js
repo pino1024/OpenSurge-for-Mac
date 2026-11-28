@@ -45,6 +45,22 @@ function lunarLabel(date) {
   return `农历${leap ? '闰' : ''}${m}月${d}`
 }
 
+function lunarShort(date) {
+  const { month, day, leap } = lunarOf(date)
+  const m = `${leap ? '闰' : ''}${monthGlyph[month - 1] || ''}`
+  if (day === 1) return `${m}月`
+  return dayGlyph[day] || `${day}`
+}
+
+function lunarMonthSpan(year, month0) {
+  const a = lunarOf(new Date(year, month0, 1))
+  const b = lunarOf(new Date(year, month0 + 1, 0))
+  const lab = item => `${item.leap ? '闰' : ''}${monthGlyph[item.month - 1] || ''}月`
+  const left = lab(a)
+  const right = lab(b)
+  return left === right ? left : `${left}/${right}`
+}
+
 const chinaDayFmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' })
 
 function solarTerm(date) {
@@ -507,12 +523,11 @@ function paintClock() {
 function tick() {
   paintClock()
   paintWakeBtn()
-  paintCouponBtn()
-  maybeCouponAlarm()
+  paintNextEvent()
   maybeWeekdayAlarm()
+  maybeEventAlarm()
 }
 
-const COUPON_TITLE = '抢tx云免费卷'
 const SONG_DB = 'lan-dashboard'
 const SONG_STORE = 'files'
 let audioCtx = null
@@ -520,21 +535,12 @@ let alarmPulse = 0
 let alarmLimit = 0
 let alarmOsc = null
 let alarmGain = null
-let couponPlayed = ''
 let weekdayPlayed = ''
+const eventPlayed = new Set()
 let wakeUntil = 0
 let wakeWait = 0
 let songObjectUrl = ''
 let songAudio = null
-
-function couponKey(date) {
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}`
-}
-
-function couponDue(date) {
-  const year = date.getFullYear()
-  return year >= 2026 && year <= 2027 && date.getDate() === 1 && date.getHours() === 9 && date.getMinutes() === 58
-}
 
 function daysUntil(target, from = new Date()) {
   const start = new Date(from.getFullYear(), from.getMonth(), from.getDate())
@@ -551,23 +557,6 @@ function daysLeftText(target, from = new Date()) {
 
 function daysLeftMark(target, from = new Date()) {
   return `<span class="days-left">${daysLeftText(target, from)}</span>`
-}
-
-function nextCoupon(from = new Date()) {
-  let next = new Date(from.getFullYear(), from.getMonth(), 1, 9, 58, 0, 0)
-  if (next <= from) next = new Date(from.getFullYear(), from.getMonth() + 1, 1, 9, 58, 0, 0)
-  if (next.getFullYear() < 2026) return new Date(2026, 0, 1, 9, 58, 0, 0)
-  if (next.getFullYear() > 2027) return null
-  return next
-}
-
-function paintCouponBtn() {
-  const el = document.getElementById('coupon-btn')
-  if (!el) return
-  const next = nextCoupon()
-  el.innerHTML = next
-    ? `${next.getMonth() + 1}月${next.getDate()}日 ${next.getHours()}:${pad(next.getMinutes())} ${COUPON_TITLE} ${daysLeftMark(next)}`
-    : COUPON_TITLE
 }
 
 function openSongDB() {
@@ -656,7 +645,7 @@ function startBeep() {
 }
 
 function startRing(text) {
-  document.getElementById('alarm-ring-text').textContent = text || COUPON_TITLE
+  document.getElementById('alarm-ring-text').textContent = text || '闹铃'
   document.getElementById('alarm-ring').hidden = false
   navigator.wakeLock?.request('screen').catch(() => {})
   clearTimeout(alarmLimit)
@@ -667,15 +656,6 @@ function startRing(text) {
     return
   }
   startBeep()
-}
-
-function maybeCouponAlarm() {
-  const now = new Date()
-  if (!couponDue(now)) return
-  const key = couponKey(now)
-  if (couponPlayed === key) return
-  couponPlayed = key
-  startRing(COUPON_TITLE)
 }
 
 function weekdayDue(date) {
@@ -691,6 +671,29 @@ function maybeWeekdayAlarm() {
   if (weekdayPlayed === key) return
   weekdayPlayed = key
   startRing(wakeLabel())
+}
+
+function eventPlayKey(item) {
+  return `${item.start}|${item.title}`
+}
+
+function maybeEventAlarm() {
+  if (!document.getElementById('alarm-ring')?.hidden) return
+  const now = new Date()
+  for (const raw of upcomingEvents) {
+    if (raw.title === '工作日 8:15' || String(raw.title).startsWith('工作日 ')) continue
+    const item = nextOccurrence(raw, now)
+    if (!item || !item.alarm) continue
+    const start = new Date(item.start)
+    if (Number.isNaN(start.getTime())) continue
+    if (start.getFullYear() !== now.getFullYear() || start.getMonth() !== now.getMonth() || start.getDate() !== now.getDate()) continue
+    if (start.getHours() !== now.getHours() || start.getMinutes() !== now.getMinutes()) continue
+    const key = eventPlayKey(item)
+    if (eventPlayed.has(key)) continue
+    eventPlayed.add(key)
+    startRing(item.title)
+    return
+  }
 }
 
 function nextWeekdayWake(from = new Date()) {
@@ -1025,11 +1028,87 @@ let calPick = todayYmd()
 let calEvents = []
 let calAuthorized = false
 let upcomingEvents = []
+let dashEvents = []
+let editingSeries = ''
+let pendingDeleteId = ''
+
+const REPEAT_LABEL = {
+  once: '一次',
+  daily: '每天',
+  weekly: '每周',
+  monthly: '每月',
+  yearly: '每年',
+  'lunar-monthly': '农历每月',
+  'lunar-yearly': '农历每年',
+}
+
+function addMonthsKeepTime(date, months) {
+  const next = new Date(date)
+  const day = next.getDate()
+  next.setDate(1)
+  next.setMonth(next.getMonth() + months)
+  const last = new Date(next.getFullYear(), next.getMonth() + 1, 0).getDate()
+  next.setDate(Math.min(day, last))
+  return next
+}
+
+function nextLunarStart(start, yearly) {
+  const want = lunarOf(start)
+  const cursor = new Date(start)
+  cursor.setDate(cursor.getDate() + 1)
+  cursor.setSeconds(0, 0)
+  for (let i = 0; i < 800; i++) {
+    const got = lunarOf(cursor)
+    const dayHit = got.day === want.day
+    const monthHit = !yearly || (got.month === want.month && got.leap === want.leap)
+    if (dayHit && monthHit) return cursor
+    cursor.setDate(cursor.getDate() + 1)
+  }
+  return null
+}
+
+function nextOccurrence(item, now = new Date()) {
+  const origin = new Date(item.start)
+  if (Number.isNaN(origin.getTime())) return null
+  const end0 = new Date(item.end)
+  const span = Number.isNaN(end0.getTime()) ? 30 * 60 * 1000 : Math.max(60 * 1000, end0 - origin)
+  let start = new Date(origin)
+  const live = () => start.getTime() + span > now.getTime()
+  const stamp = date => {
+    const end = new Date(date.getTime() + span)
+    return { ...item, start: date.toISOString(), end: end.toISOString() }
+  }
+  if (live()) return stamp(start)
+  const repeat = item.repeat || 'once'
+  if (repeat === 'once') return null
+  for (let i = 0; i < 420 && !live(); i++) {
+    if (repeat === 'daily') {
+      start = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1, start.getHours(), start.getMinutes(), 0, 0)
+    } else if (repeat === 'weekly') {
+      start = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 7, start.getHours(), start.getMinutes(), 0, 0)
+    } else if (repeat === 'monthly') {
+      start = addMonthsKeepTime(start, 1)
+    } else if (repeat === 'yearly') {
+      const next = new Date(start)
+      next.setFullYear(next.getFullYear() + 1)
+      start = next
+    } else if (repeat === 'lunar-monthly' || repeat === 'lunar-yearly') {
+      const next = nextLunarStart(start, repeat === 'lunar-yearly')
+      if (!next) return null
+      start = next
+    } else {
+      return null
+    }
+  }
+  if (!live()) return null
+  return stamp(start)
+}
 
 function liveEvents(from = new Date()) {
   return upcomingEvents
-    .filter(item => item.title !== '工作日 8:15' && item.title !== COUPON_TITLE)
-    .filter(item => new Date(item.end) > from)
+    .filter(item => item.title !== '工作日 8:15' && !String(item.title).startsWith('工作日 '))
+    .map(item => nextOccurrence(item, from))
+    .filter(Boolean)
     .sort((a, b) => new Date(a.start) - new Date(b.start))
 }
 
@@ -1050,16 +1129,75 @@ function eventWhenLabel(item, now = new Date()) {
   return `${day}${hm}`
 }
 
+function festReminders(now = new Date()) {
+  return upcomingFests(now).map(item => {
+    const start = parseYmd(item.ymd)
+    start.setHours(0, 0, 0, 0)
+    return {
+      title: item.name,
+      start: start.toISOString(),
+      end: new Date(start.getTime() + 24 * 3600 * 1000).toISOString(),
+      allDay: true,
+      series: `fest:${item.ymd}`,
+    }
+  })
+}
+
+function monthReminders(now = new Date()) {
+  const until = now.getTime() + 60 * 24 * 3600 * 1000
+  const seen = new Set()
+  const out = []
+  const take = item => {
+    const start = new Date(item.start)
+    if (start.getTime() > until) return
+    const stamp = `${item.title}|${chinaDayFmt.format(start)}`
+    const key = item.series || item.id || stamp
+    if (seen.has(key) || seen.has(stamp)) return
+    seen.add(key)
+    seen.add(stamp)
+    out.push(item)
+  }
+  for (const item of liveEvents(now)) {
+    if (!item.dash) continue
+    take(item)
+  }
+  for (const item of festReminders(now)) take(item)
+  out.sort((a, b) => new Date(a.start) - new Date(b.start))
+  return out
+}
+
+let nextEventKey = ''
+
 function paintNextEvent() {
   const el = document.getElementById('next-event')
   if (!el) return
-  const next = liveEvents()[0]
-  el.textContent = next ? `${eventWhenLabel(next)} ${next.title}` : '暂无日程'
+  const items = monthReminders()
+  if (!items.length) {
+    el.hidden = true
+    el.replaceChildren()
+    nextEventKey = ''
+    return
+  }
+  const rotate = items.length > 2
+  const slot = rotate ? Math.floor(Date.now() / 8000) : 0
+  const shown = rotate
+    ? [items[slot % items.length], items[(slot + 1) % items.length]]
+    : items
+  const parts = shown.map(item => {
+    const when = eventWhenLabel(item)
+    const left = daysLeftText(new Date(item.start))
+    return { title: item.title, when, left }
+  })
+  const key = `${rotate ? slot : 'static'}|${parts.map(part => `${part.title}|${part.when}|${part.left}`).join('||')}`
+  if (key === nextEventKey && !el.hidden) return
+  nextEventKey = key
+  el.hidden = false
+  el.innerHTML = parts.map(part => `<span class="next-event-line">${esc(part.title)} <i>${esc(part.when)} · <span class="days-left">${esc(part.left)}</span></i></span>`).join('')
 }
 
 async function loadUpcoming() {
   const from = todayYmd()
-  const to = shiftYmd(from, 42)
+  const to = shiftYmd(from, 61)
   try {
     const res = await fetch(`/api/calendar?from=${from}&to=${to}`)
     const data = await res.json()
@@ -1068,12 +1206,101 @@ async function loadUpcoming() {
     upcomingEvents = []
   }
   paintNextEvent()
+  await loadDashEvents()
+}
+
+async function loadDashEvents() {
+  const from = todayYmd()
+  const to = shiftYmd(from, 400)
+  try {
+    const res = await fetch(`/api/calendar?from=${from}&to=${to}&dash=1`)
+    const data = await res.json()
+    dashEvents = data.events || []
+  } catch {
+    dashEvents = []
+  }
+  paintDashEvents()
+}
+
+function paintDashEvents() {
+  const box = document.getElementById('dash-events')
+  if (!box) return
+  const now = new Date()
+  const items = dashEvents
+    .filter(item => item.dash)
+    .map(item => nextOccurrence(item, now))
+    .filter(Boolean)
+    .sort((a, b) => new Date(a.start) - new Date(b.start))
+    .slice(0, 40)
+  box.innerHTML = items.length
+    ? items.map(item => {
+      const key = esc(item.series || item.id || '')
+      const repeat = REPEAT_LABEL[item.repeat] || REPEAT_LABEL.once
+      const left = daysLeftText(new Date(item.start))
+      return `<div class="fest-item dash-item"><div><b>${esc(item.title)}</b><i>${eventWhenLabel(item)} · ${left} · ${repeat} · ${item.alarm ? '有闹铃' : '无闹铃'}</i></div>${key ? `<span class="dash-actions"><button type="button" class="dash-edit" data-edit="${key}">修改</button><button type="button" class="dash-del" data-del="${key}">删除</button></span>` : ''}</div>`
+    }).join('')
+    : '<p class="city-empty">还没有从看板添加的日程</p>'
+}
+
+function dashItemByKey(key) {
+  return dashEvents.find(item => (item.series || item.id) === key)
+}
+
+function resetEventForm() {
+  editingSeries = ''
+  document.getElementById('event-title').value = ''
+  document.getElementById('event-repeat').value = 'once'
+  document.getElementById('event-alarm').checked = true
+  document.getElementById('event-save').textContent = '添加到日历'
+  document.getElementById('event-cancel').hidden = true
+}
+
+function beginEditDash(item) {
+  if (!item) return
+  const next = nextOccurrence(item) || item
+  editingSeries = item.series || item.id || ''
+  document.getElementById('event-title').value = item.title || ''
+  setEventStart(new Date(next.start))
+  document.getElementById('event-repeat').value = REPEAT_LABEL[item.repeat] ? item.repeat : 'once'
+  document.getElementById('event-alarm').checked = Boolean(item.alarm)
+  document.getElementById('event-save').textContent = '保存修改'
+  document.getElementById('event-cancel').hidden = false
+  document.getElementById('event-hint').textContent = '正在修改这条日程，保存后按新规则重写'
+}
+
+function closeDelSheet() {
+  pendingDeleteId = ''
+  document.getElementById('del-sheet').hidden = true
+}
+
+function askDeleteDash(id) {
+  const item = dashItemByKey(id)
+  if (!id || !item) return
+  pendingDeleteId = id
+  const repeat = item.repeat && item.repeat !== 'once'
+  document.getElementById('del-text').textContent = repeat
+    ? `确定删除「${item.title}」？重复日程会一并删掉。`
+    : `确定删除「${item.title}」？`
+  document.getElementById('del-sheet').hidden = false
+}
+
+async function deleteDashEvent(id) {
+  if (!id) return
+  const res = await fetch(`/api/calendar?id=${encodeURIComponent(id)}`, { method: 'DELETE' })
+  const data = await res.json()
+  if (!data.ok) {
+    const hint = document.getElementById('event-hint')
+    if (hint) hint.textContent = data.error === 'unauthorized' ? '请在 Mac 上允许日历权限' : (data.error || '删除失败')
+    return
+  }
+  if (editingSeries === id) resetEventForm()
+  await loadUpcoming()
 }
 
 function openEventSheet() {
   const items = liveEvents().slice(0, 30)
   document.getElementById('event-list').innerHTML = items.length
-    ? items.map(item => `<div class="fest-item"><b>${esc(item.title)}</b><span><i>${eventWhenLabel(item)}</i><i>${esc(item.calendar || '')}</i></span></div>`).join('')
+    ? items.map(item => `<div class="fest-item"><b>${esc(item.title)}</b><span><i>${eventWhenLabel(item)} · ${daysLeftText(new Date(item.start))}</i><i>${esc(item.calendar || '')}</i></span></div>`).join('')
     : '<p class="city-empty">近期没有日程</p>'
   document.getElementById('event-sheet').hidden = false
 }
@@ -1127,7 +1354,7 @@ async function loadCalEvents() {
 
 function paintCalEvents() {
   const date = parseYmd(calPick)
-  document.getElementById('cal-day-label').textContent = `${date.getMonth() + 1}月${date.getDate()}日日程`
+  document.getElementById('cal-day-label').textContent = `${date.getMonth() + 1}月${date.getDate()}日 · ${lunarLabel(date).replace(/^农历/, '')}`
   const box = document.getElementById('cal-events')
   const items = eventsOn(calPick)
   if (!calAuthorized && !items.length) {
@@ -1140,29 +1367,41 @@ function paintCalEvents() {
 }
 
 function paintCal() {
-  document.getElementById('cal-title').textContent = `${calYear}年${calMonth + 1}月`
+  document.getElementById('cal-title').textContent = `${calYear}年${calMonth + 1}月 · ${lunarMonthSpan(calYear, calMonth)}`
   document.getElementById('cal-week').innerHTML = calWeekNames.map(name => `<span>${name}</span>`).join('')
   const today = todayYmd()
   document.getElementById('cal-grid').innerHTML = monthCells(calYear, calMonth).map(cell => {
     const cls = ['cal-cell', cell.inMonth ? '' : 'out', cell.ymd === today ? 'today' : '', cell.ymd === calPick ? 'on' : ''].filter(Boolean).join(' ')
-    const mark = namedFest(cell.date) || dayGlyph[lunarOf(cell.date).day] || ''
+    const fest = namedFest(cell.date)
+    const lunar = lunarShort(cell.date)
     const dot = eventsOn(cell.ymd).length ? '<span class="dot"></span>' : '<span class="dot" style="background:transparent"></span>'
-    return `<button type="button" class="${cls}" data-ymd="${cell.ymd}"><b>${cell.date.getDate()}</b><i>${mark}</i>${dot}</button>`
+    return `<button type="button" class="${cls}" data-ymd="${cell.ymd}"><b>${cell.date.getDate()}</b><i class="lunar">${lunar}</i>${fest ? `<i>${fest}</i>` : ''}${dot}</button>`
   }).join('')
   paintCalEvents()
 }
 
-async function openCalSheet() {
-  const view = viewDate()
-  calYear = view.getFullYear()
-  calMonth = view.getMonth()
-  calPick = chinaDayFmt.format(view)
+let calPickEvent = false
+
+async function openCalSheet(opts = {}) {
+  calPickEvent = Boolean(opts.pickEvent)
+  if (calPickEvent) {
+    const date = eventStartDate()
+    calYear = date.getFullYear()
+    calMonth = date.getMonth()
+    calPick = chinaDayFmt.format(date)
+  } else {
+    const view = viewDate()
+    calYear = view.getFullYear()
+    calMonth = view.getMonth()
+    calPick = chinaDayFmt.format(view)
+  }
   document.getElementById('cal-sheet').hidden = false
   await loadCalEvents()
   paintCal()
 }
 
 function closeCalSheet() {
+  calPickEvent = false
   document.getElementById('cal-sheet').hidden = true
 }
 
@@ -1174,31 +1413,81 @@ async function shiftCal(delta) {
   paintCal()
 }
 
+function localDateTimeValue(date) {
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+function eventStartDate() {
+  const raw = document.getElementById('event-start')?.value
+  const date = raw ? new Date(raw) : new Date()
+  return Number.isNaN(date.getTime()) ? new Date() : date
+}
+
+function paintEventDateBtn(date = eventStartDate()) {
+  const btn = document.getElementById('event-date')
+  if (!btn) return
+  btn.textContent = `${date.getMonth() + 1}月${date.getDate()}日 ${lunarLabel(date).replace(/^农历/, '')}`
+}
+
+function setEventStart(date) {
+  document.getElementById('event-start').value = localDateTimeValue(date)
+  const time = document.getElementById('event-time')
+  if (time) time.value = `${pad(date.getHours())}:${pad(date.getMinutes())}`
+  paintEventDateBtn(date)
+}
+
+function applyEventYmd(ymd) {
+  const cur = eventStartDate()
+  const day = parseYmd(ymd)
+  day.setHours(cur.getHours(), cur.getMinutes(), 0, 0)
+  setEventStart(day)
+}
+
+function fillEventStartDefault() {
+  const input = document.getElementById('event-start')
+  if (!input) return
+  if (!input.value) {
+    const next = new Date()
+    next.setMinutes(0, 0, 0)
+    next.setHours(next.getHours() + 1)
+    setEventStart(next)
+    return
+  }
+  setEventStart(eventStartDate())
+}
+
 async function saveDashEvent() {
   const hint = document.getElementById('event-hint')
   const title = document.getElementById('event-title').value.trim()
   const start = document.getElementById('event-start').value
+  const alarm = document.getElementById('event-alarm').checked
   if (!title || !start) {
     hint.textContent = '请填写标题和时间'
     return
   }
-  hint.textContent = '正在添加…'
+  const repeat = document.getElementById('event-repeat').value || 'once'
+  const editing = Boolean(editingSeries)
+  hint.textContent = editing ? '正在保存修改…' : '正在添加…'
   try {
     const res = await fetch('/api/calendar', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title, start, minutes: 30 }),
+      body: JSON.stringify({ title, start, minutes: 30, alarm, repeat, series: editingSeries }),
     })
     const data = await res.json()
     if (!data.ok) {
-      hint.textContent = data.error === 'unauthorized' ? '请在 Mac 上允许日历权限' : (data.error || '添加失败')
+      hint.textContent = data.error === 'unauthorized' ? '请在 Mac 上允许日历权限' : (data.error || (editing ? '修改失败' : '添加失败'))
       return
     }
-    hint.textContent = '已添加到日历'
-    document.getElementById('event-title').value = ''
-    loadUpcoming()
+    hint.textContent = editing
+      ? (alarm ? '已修改，到点会提醒' : '已修改')
+      : (alarm ? '已添加，到点会提醒' : '已添加到日历')
+    fillEventStartDefault()
+    resetEventForm()
+    if (!document.getElementById('event-start').value) fillEventStartDefault()
+    await loadUpcoming()
   } catch {
-    hint.textContent = '添加失败'
+    hint.textContent = editing ? '修改失败' : '添加失败'
   }
 }
 
@@ -1220,6 +1509,8 @@ async function boot() {
   const wake = wakeHM()
   document.getElementById('wake-time').value = `${pad(wake.h)}:${pad(wake.m)}`
   document.getElementById('settings-btn').addEventListener('click', () => {
+    fillEventStartDefault()
+    paintDashEvents()
     document.getElementById('settings-sheet').hidden = false
   })
   document.getElementById('settings-close').addEventListener('click', () => {
@@ -1255,6 +1546,28 @@ async function boot() {
     paintWakeBtn()
   })
   document.getElementById('event-save').addEventListener('click', () => { saveDashEvent().catch(() => {}) })
+  document.getElementById('event-cancel').addEventListener('click', () => {
+    resetEventForm()
+    document.getElementById('event-hint').textContent = ''
+  })
+  document.getElementById('dash-events').addEventListener('click', event => {
+    const edit = event.target.closest('[data-edit]')
+    if (edit) {
+      beginEditDash(dashItemByKey(edit.dataset.edit))
+      return
+    }
+    const del = event.target.closest('[data-del]')
+    if (del) askDeleteDash(del.dataset.del)
+  })
+  document.getElementById('del-cancel').addEventListener('click', () => closeDelSheet())
+  document.getElementById('del-ok').addEventListener('click', () => {
+    const id = pendingDeleteId
+    closeDelSheet()
+    if (id) deleteDashEvent(id).catch(() => {})
+  })
+  document.getElementById('del-sheet').addEventListener('click', event => {
+    if (event.target.id === 'del-sheet') closeDelSheet()
+  })
   document.getElementById('fullscreen').addEventListener('click', () => { requestPageFullscreen().catch(() => {}) })
   document.getElementById('wake-btn').addEventListener('click', () => { testWakeAlarm().catch(() => {}) })
   document.getElementById('alarm-stop').addEventListener('click', () => stopRing())
@@ -1288,6 +1601,13 @@ async function boot() {
   document.getElementById('event-sheet').addEventListener('click', event => {
     if (event.target.id === 'event-sheet') closeEventSheet()
   })
+  document.getElementById('event-date').addEventListener('click', () => { openCalSheet({ pickEvent: true }).catch(() => {}) })
+  document.getElementById('event-time').addEventListener('change', event => {
+    const [h, m] = String(event.target.value || '09:00').split(':').map(Number)
+    const date = eventStartDate()
+    date.setHours(h || 0, m || 0, 0, 0)
+    setEventStart(date)
+  })
   document.getElementById('date').addEventListener('click', () => { openCalSheet().catch(() => {}) })
   document.getElementById('cal-close').addEventListener('click', () => closeCalSheet())
   document.getElementById('cal-sheet').addEventListener('click', event => {
@@ -1307,8 +1627,12 @@ async function boot() {
     if (!cell) return
     calPick = cell.dataset.ymd
     paintCal()
+    if (calPickEvent) {
+      applyEventYmd(cell.dataset.ymd)
+      closeCalSheet()
+    }
   })
-  document.getElementById('coupon-btn').addEventListener('click', () => openFestSheet())
+  document.getElementById('next-event').addEventListener('click', () => openEventSheet())
   document.getElementById('fest-close').addEventListener('click', () => closeFestSheet())
   document.getElementById('fest-sheet').addEventListener('click', event => {
     if (event.target.id === 'fest-sheet') closeFestSheet()
